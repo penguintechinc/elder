@@ -1,9 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  act,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import Search from "./Search";
-import api from "@/lib/api";
+import api, {
+  type AIResearchResponse,
+  type AIResearchStreamHandlers,
+} from "@/lib/api";
 
 vi.mock("@/lib/api", () => ({
   default: {
@@ -14,6 +23,7 @@ vi.mock("@/lib/api", () => ({
     getIdentities: vi.fn().mockResolvedValue({ items: [] }),
     getAIResearcherConfig: vi.fn(),
     runAIResearch: vi.fn(),
+    streamAIResearch: vi.fn(),
   },
 }));
 
@@ -71,7 +81,7 @@ describe("Search Page - AI Researcher Mode", () => {
   });
 
   it("submits research query, renders structured answer, expandable trace, clickable citations, and follow-up history", async () => {
-    vi.mocked(api.runAIResearch)
+    vi.mocked(api.streamAIResearch)
       .mockResolvedValueOnce({
         answer:
           "## Security Summary\n- Entity **prod-db-01** has `1` critical finding.",
@@ -128,12 +138,20 @@ describe("Search Page - AI Researcher Mode", () => {
       expect(screen.getByText("Security Summary")).toBeTruthy();
     });
 
-    expect(vi.mocked(api.runAIResearch)).toHaveBeenCalledWith({
-      query:
-        "Which critical vulnerabilities affect our services and which entities depend on them?",
-      model: "gemma4:e4b",
-      history: [],
-    });
+    expect(vi.mocked(api.streamAIResearch)).toHaveBeenCalledWith(
+      {
+        query:
+          "Which critical vulnerabilities affect our services and which entities depend on them?",
+        model: "gemma4:e4b",
+        history: [],
+      },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        onStatus: expect.any(Function),
+        onStep: expect.any(Function),
+        onToken: expect.any(Function),
+      }),
+    );
 
     const traceBtn = screen.getByRole("button", { name: /MCP tool trace/i });
     expect(traceBtn.getAttribute("aria-expanded")).toBe("false");
@@ -151,26 +169,161 @@ describe("Search Page - AI Researcher Mode", () => {
       expect(screen.getByText(/Follow-up check completed/i)).toBeTruthy();
     });
 
-    expect(vi.mocked(api.runAIResearch)).toHaveBeenLastCalledWith({
-      query: "What network is it in?",
-      model: "gemma4:e4b",
-      history: [
-        {
-          role: "user",
-          content:
-            "Which critical vulnerabilities affect our services and which entities depend on them?",
-        },
-        {
-          role: "assistant",
-          content:
-            "## Security Summary\n- Entity **prod-db-01** has `1` critical finding.",
-        },
-      ],
-    });
+    expect(vi.mocked(api.streamAIResearch)).toHaveBeenLastCalledWith(
+      {
+        query: "What network is it in?",
+        model: "gemma4:e4b",
+        history: [
+          {
+            role: "user",
+            content:
+              "Which critical vulnerabilities affect our services and which entities depend on them?",
+          },
+          {
+            role: "assistant",
+            content:
+              "## Security Summary\n- Entity **prod-db-01** has `1` critical finding.",
+          },
+        ],
+      },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    );
 
     const citationButton = screen.getByRole("button", { name: /prod-db-01/i });
     fireEvent.click(citationButton);
     expect(screen.getByText("Entity Detail Destination")).toBeTruthy();
+  });
+
+  it("renders live streaming status, steps, and tokens before committing final done response", async () => {
+    let capturedHandlers: AIResearchStreamHandlers | undefined;
+    let resolveStream!: (res: AIResearchResponse) => void;
+
+    vi.mocked(api.streamAIResearch).mockImplementation(
+      (_payload, handlers) => {
+        capturedHandlers = handlers;
+        return new Promise<AIResearchResponse>((resolve) => {
+          resolveStream = resolve;
+        });
+      },
+    );
+
+    renderSearchPage("/search?mode=ai");
+
+    await waitFor(() => {
+      expect(screen.getByText("87 MCP tools enabled")).toBeTruthy();
+    });
+
+    const textarea = screen.getByLabelText(/Ask Elder AI Researcher/i);
+    fireEvent.change(textarea, {
+      target: { value: "Find critical CVEs" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Run Research/i }));
+
+    expect(screen.getByRole("status").textContent).toContain(
+      "Searching Elder...",
+    );
+    expect(screen.getByRole("button", { name: /Stop/i })).toBeTruthy();
+
+    act(() => {
+      capturedHandlers?.onStatus?.({
+        message: "Running tool: universal_search...",
+        step: 1,
+      });
+      capturedHandlers?.onStep?.({
+        step: 1,
+        tool: "universal_search",
+        endpoint: "/api/v1/search",
+        arguments: { q: "CVE" },
+        status: "ok",
+        result_preview: '{"items":[{"id":7}]}',
+      });
+    });
+
+    expect(screen.getByRole("status").textContent).toContain(
+      "Running tool: universal_search...",
+    );
+    expect(screen.getByText("universal_search")).toBeTruthy();
+
+    act(() => {
+      capturedHandlers?.onToken?.("## Live Findings\n");
+      capturedHandlers?.onToken?.("- Found `CVE-2026-0001`.");
+    });
+
+    expect(screen.getByText("Live Findings")).toBeTruthy();
+    expect(screen.getByText("CVE-2026-0001")).toBeTruthy();
+
+    act(() => {
+      resolveStream({
+        answer: "## Live Findings\n- Found `CVE-2026-0001`.",
+        model: "gemma4:e4b",
+        steps: [
+          {
+            step: 1,
+            tool: "universal_search",
+            endpoint: "/api/v1/search",
+            arguments: { q: "CVE" },
+            status: "ok",
+            result_preview: '{"items":[{"id":7}]}',
+          },
+        ],
+        citations: [
+          {
+            resource_type: "entity",
+            id: 7,
+            name: "api-gateway",
+            url: "/entities/7",
+          },
+        ],
+        tool_count: 87,
+        enabled_modules: ["infrastructure", "sbom"],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: /Stop/i })).toBeNull();
+    expect(screen.getByText("api-gateway")).toBeTruthy();
+    expect(screen.getByText("Sources & Elder Citations (1)")).toBeTruthy();
+  });
+
+  it("cancels an in-flight stream cleanly via Stop without showing an error banner", async () => {
+    let capturedSignal: AbortSignal | undefined;
+
+    vi.mocked(api.streamAIResearch).mockImplementation(
+      (_payload, handlers) => {
+        capturedSignal = handlers?.signal;
+        return new Promise<AIResearchResponse>((_resolve, reject) => {
+          handlers?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      },
+    );
+
+    renderSearchPage("/search?mode=ai");
+
+    await waitFor(() => {
+      expect(screen.getByText("87 MCP tools enabled")).toBeTruthy();
+    });
+
+    const textarea = screen.getByLabelText(/Ask Elder AI Researcher/i);
+    fireEvent.change(textarea, { target: { value: "Analyze topology" } });
+    fireEvent.click(screen.getByRole("button", { name: /Run Research/i }));
+
+    const stopBtn = screen.getByRole("button", { name: /Stop/i });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    fireEvent.click(stopBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(screen.queryByText("Research failed")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("displays unreachable banner from config and fails loud on 503 query errors", async () => {
@@ -184,7 +337,7 @@ describe("Search Page - AI Researcher Mode", () => {
       ollama_error: "Connection refused to http://ollama.waddleai:11434",
     });
 
-    vi.mocked(api.runAIResearch).mockRejectedValue({
+    vi.mocked(api.streamAIResearch).mockRejectedValue({
       response: {
         status: 503,
         data: {

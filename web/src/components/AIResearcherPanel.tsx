@@ -1,5 +1,5 @@
-import { Fragment, useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -8,9 +8,11 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  Loader2,
   RotateCcw,
   Send,
   Sparkles,
+  Square,
   Wrench,
 } from "lucide-react";
 import api, {
@@ -35,6 +37,14 @@ interface ResearchTurn {
   model: string;
   response?: AIResearchResponse;
   error?: string;
+}
+
+interface ActiveStreamState {
+  query: string;
+  model: string;
+  statusMessage: string;
+  steps: AIResearchStep[];
+  partialAnswer: string;
 }
 
 function renderInlineSegments(text: string): ReactNode[] {
@@ -205,8 +215,14 @@ function extractApiErrorMessage(err: unknown): string {
   return "AI research request failed";
 }
 
-function ToolTraceAccordion({ steps }: { steps: AIResearchStep[] }) {
-  const [expanded, setExpanded] = useState(false);
+function ToolTraceAccordion({
+  steps,
+  defaultExpanded = false,
+}: {
+  steps: AIResearchStep[];
+  defaultExpanded?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   if (steps.length === 0) {
     return null;
   }
@@ -333,6 +349,16 @@ export default function AIResearcherPanel() {
     string | null
   >(null);
   const [turns, setTurns] = useState<ResearchTurn[]>([]);
+  const [activeStream, setActiveStream] = useState<ActiveStreamState | null>(
+    null,
+  );
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const {
     data: config,
@@ -349,18 +375,18 @@ export default function AIResearcherPanel() {
     new Set([defaultModel, ...(config?.available_models ?? [])]),
   );
 
-  const researchMutation = useMutation({
-    mutationFn: (payload: {
-      query: string;
-      model: string;
-      history: AIResearchHistoryMessage[];
-    }) => api.runAIResearch(payload),
-  });
+  const isStreaming = activeStream !== null;
+
+  const handleCancel = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setActiveStream(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
-    if (!trimmed || researchMutation.isPending) {
+    if (!trimmed || isStreaming) {
       return;
     }
 
@@ -373,28 +399,71 @@ export default function AIResearcherPanel() {
     }
 
     const turnId = `turn-${Date.now()}-${turns.length}`;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setQuery("");
+    setActiveStream({
+      query: trimmed,
+      model: selectedModel,
+      statusMessage: "Searching Elder...",
+      steps: [],
+      partialAnswer: "",
+    });
 
     try {
-      const response = await researchMutation.mutateAsync({
-        query: trimmed,
-        model: selectedModel,
-        history,
-      });
+      const response = await api.streamAIResearch(
+        {
+          query: trimmed,
+          model: selectedModel,
+          history,
+        },
+        {
+          signal: controller.signal,
+          onStatus: (data) => {
+            setActiveStream((prev) =>
+              prev ? { ...prev, statusMessage: data.message } : prev,
+            );
+          },
+          onStep: (step) => {
+            setActiveStream((prev) =>
+              prev ? { ...prev, steps: [...prev.steps, step] } : prev,
+            );
+          },
+          onToken: (delta) => {
+            setActiveStream((prev) =>
+              prev
+                ? { ...prev, partialAnswer: prev.partialAnswer + delta }
+                : prev,
+            );
+          },
+        },
+      );
       setTurns((prev) => [
         ...prev,
         { id: turnId, query: trimmed, model: response.model, response },
       ]);
+      setActiveStream(null);
     } catch (err) {
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: turnId,
-          query: trimmed,
-          model: selectedModel,
-          error: extractApiErrorMessage(err),
-        },
-      ]);
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      setActiveStream(null);
+      if (!isAbort) {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: turnId,
+            query: trimmed,
+            model: selectedModel,
+            error: extractApiErrorMessage(err),
+          },
+        ]);
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -492,18 +561,28 @@ export default function AIResearcherPanel() {
                 <Button
                   type="submit"
                   variant="primary"
-                  isLoading={researchMutation.isPending}
-                  disabled={!query.trim() || researchMutation.isPending}
+                  isLoading={isStreaming}
+                  disabled={!query.trim() || isStreaming}
                 >
                   <Send className="mr-1.5 h-4 w-4" />
                   {turns.length > 0 ? "Ask Follow-up" : "Run Research"}
                 </Button>
+                {isStreaming && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    onClick={handleCancel}
+                  >
+                    <Square className="mr-1.5 h-3.5 w-3.5" />
+                    Stop
+                  </Button>
+                )}
                 {turns.length > 0 && (
                   <Button
                     type="button"
                     variant="ghost"
                     onClick={() => setTurns([])}
-                    disabled={researchMutation.isPending}
+                    disabled={isStreaming}
                   >
                     <RotateCcw className="mr-1.5 h-4 w-4" />
                     New Session
@@ -517,7 +596,7 @@ export default function AIResearcherPanel() {
             </div>
           </form>
 
-          {turns.length === 0 && (
+          {turns.length === 0 && !isStreaming && (
             <div>
               <p className="mb-2 text-xs font-medium text-slate-400">
                 Suggested IT &amp; Security prompts:
@@ -587,6 +666,47 @@ export default function AIResearcherPanel() {
           </CardContent>
         </Card>
       ))}
+
+      {activeStream && (
+        <Card>
+          <CardContent className="space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-700 pb-3">
+              <div>
+                <span className="text-xs font-semibold uppercase tracking-wide text-primary-400">
+                  Question
+                </span>
+                <p className="mt-1 text-sm font-medium text-white">
+                  {activeStream.query}
+                </p>
+              </div>
+              <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-xs text-slate-300">
+                {activeStream.model}
+              </span>
+            </div>
+
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 rounded-lg border border-primary-500/30 bg-primary-950/30 px-3 py-2 text-xs font-medium text-primary-200"
+            >
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary-400" />
+              <span>{activeStream.statusMessage}</span>
+            </div>
+
+            {activeStream.partialAnswer && (
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald-400">
+                  <Bot className="h-4 w-4" />
+                  <span>Research Answer</span>
+                </div>
+                <StructuredAnswer content={activeStream.partialAnswer} />
+              </div>
+            )}
+
+            <ToolTraceAccordion steps={activeStream.steps} defaultExpanded />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
