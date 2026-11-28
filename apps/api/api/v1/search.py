@@ -911,7 +911,7 @@ async def stream_ai_research_endpoint():
         finally:
             _ai_research_inflight.release(limit_key)
 
-    return Response(
+    resp = Response(
         _tracked_sse(),
         status=200,
         mimetype="text/event-stream",
@@ -921,6 +921,10 @@ async def stream_ai_research_endpoint():
             "X-Accel-Buffering": "no",
         },
     )
+    # Disable Quart's default 60s RESPONSE_TIMEOUT for long-lived SSE streams;
+    # per-step Ollama timeouts and 15s keepalive pings bound the stream instead.
+    resp.timeout = None
+    return resp
 
 
 async def _ai_research_admit(limit_key: str):
