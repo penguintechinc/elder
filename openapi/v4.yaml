@@ -13615,6 +13615,13 @@ paths:
       parameters: []
       responses: {}
       summary: Return AI Researcher model configuration, Ollama health, and enabled MCP tool count.
+  /api/v1/search/ai-research/stream:
+    post:
+      description: ''
+      operationId: post_stream_ai_research_endpoint
+      parameters: []
+      responses: {}
+      summary: Stream a multi-step read-only AI Researcher query over Server-Sent Events (SSE).
   /api/v1/search/analytics/popular:
     get:
       description: "\nQuery params:\n    - limit: Maximum results (default: 10)\n\nReturns:\n    200:\
