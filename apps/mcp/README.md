@@ -52,6 +52,7 @@ An MCP (Model Context Protocol) server exposing Elder's curated operational tool
 | `GET` | `/api/v1/diagrams/{diagram_id}/export/svg` | binary file download response |
 | `GET` | `/api/v1/import/templates/{resource}/download` | non-JSON response body (raw Response) |
 | `POST` | `/api/v1/import/{resource}` | multipart/form-data request body (file upload) |
+| `POST` | `/api/v1/search/ai-research/stream` | non-JSON response body (text/event-stream SSE) |
 | `GET` | `/api/v1/services/{id}/sbom/export` | non-JSON response body (raw Response) |
 | `GET` | `/api/v1/software/{id}/sbom/export` | non-JSON response body (raw Response) |
 
