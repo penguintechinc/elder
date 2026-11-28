@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import os
-from collections.abc import Iterable
+import time
+from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
 import httpx
@@ -421,7 +424,7 @@ def resolve_effective_modules(app: Any, tenant_id: int) -> list[str]:
 
 
 def _make_async_client(
-    timeout: float,
+    timeout: float | httpx.Timeout,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> httpx.AsyncClient:
     if transport is not None:
@@ -837,3 +840,475 @@ async def run_ai_research(
         "tool_count": len(offered),
         "enabled_modules": effective_modules,
     }
+
+
+def format_sse_event(event: str, data: dict[str, Any]) -> str:
+    """Format a single Server-Sent Events (SSE) frame."""
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+async def iter_sse_with_keepalive(
+    events: AsyncIterator[tuple[str, dict[str, Any]]],
+    *,
+    ping_interval: float = 15.0,
+) -> AsyncIterator[str]:
+    """Forward SSE events while emitting periodic ping frames to prevent idle proxy timeouts."""
+    queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+
+    async def _producer() -> None:
+        try:
+            async for item in events:
+                await queue.put(("item", item))
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # noqa: BLE001
+            await queue.put(("error", exc))
+        finally:
+            await queue.put(None)
+
+    producer_task = asyncio.create_task(_producer())
+    try:
+        while True:
+            try:
+                entry = await asyncio.wait_for(queue.get(), timeout=ping_interval)
+            except TimeoutError:
+                yield format_sse_event("ping", {"ts": round(time.time(), 3)})
+                continue
+            if entry is None:
+                break
+            kind, payload = entry
+            if kind == "error":
+                raise payload
+            event_name, data = payload
+            yield format_sse_event(event_name, data)
+    finally:
+        if not producer_task.done():
+            producer_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await producer_task
+        aclose = getattr(events, "aclose", None)
+        if callable(aclose):
+            with contextlib.suppress(Exception):
+                await aclose()
+
+
+async def stream_ai_research(
+    app: Any,
+    tenant_id: int,
+    *,
+    query: str,
+    caller_sub: str,
+    caller_scopes: Iterable[str] | str | None,
+    caller_token: str,
+    caller_username: str | None = None,
+    model: str | None = None,
+    history: Iterable[dict[str, Any]] | None = None,
+    max_steps: int | None = None,
+    ollama_transport: httpx.AsyncBaseTransport | None = None,
+    elder_transport: httpx.AsyncBaseTransport | None = None,
+    mcp_transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Stream a multi-step Ollama tool-calling loop over hub-mcp's read-only tools.
+
+    Enforces the exact same security, scope, tenant, module, and tool-selection
+    invariants as :func:`run_ai_research`, emitting ``(event_name, data_dict)``
+    tuples for SSE delivery.
+    """
+    try:
+        if isinstance(caller_sub, bool) or caller_sub is None:
+            raise AIResearchPermissionError("Authenticated caller identity is required")
+        caller_sub_clean = str(caller_sub).strip()
+        if not caller_sub_clean:
+            raise AIResearchPermissionError("Authenticated caller identity is required")
+
+        effective_scopes = intersect_caller_read_scopes(caller_scopes)
+        if not effective_scopes or "ai:read" not in effective_scopes:
+            raise AIResearchPermissionError(
+                "Caller lacks required 'ai:read' scope for AI research"
+            )
+
+        token_payload = verify_token(caller_token) if caller_token else None
+        if not token_payload:
+            raise AIResearchPermissionError("A valid caller credential is required")
+        token_tenant = str(
+            token_payload.get("tenant") or token_payload.get("tenant_id") or ""
+        ).strip()
+        if token_tenant != str(tenant_id):
+            raise AIResearchPermissionError(
+                "Caller token tenant does not match request"
+            )
+
+        cleaned_query = (query or "").strip()
+        if not cleaned_query:
+            raise AIResearchValidationError("Research query must not be empty")
+
+        ollama_url = str(app.config.get("OLLAMA_URL") or DEFAULT_OLLAMA_URL).rstrip("/")
+        selected_model = (
+            str(model).strip()
+            if isinstance(model, str) and model.strip()
+            else str(
+                app.config.get("AI_RESEARCHER_MODEL") or DEFAULT_AI_RESEARCHER_MODEL
+            )
+        )
+        configured_steps = int(
+            app.config.get("AI_RESEARCHER_MAX_STEPS") or DEFAULT_MAX_STEPS
+        )
+        step_limit = max(1, min(int(max_steps or configured_steps), 12))
+        timeout_seconds = float(
+            app.config.get("AI_RESEARCHER_TIMEOUT_SECONDS")
+            or os.getenv("AI_RESEARCHER_TIMEOUT_SECONDS")
+            or 95.0
+        )
+        stream_timeout = httpx.Timeout(
+            connect=10.0,
+            read=max(timeout_seconds, 180.0),
+            write=30.0,
+            pool=10.0,
+        )
+        keep_alive = str(
+            app.config.get("AI_RESEARCHER_KEEP_ALIVE")
+            or os.getenv("AI_RESEARCHER_KEEP_ALIVE")
+            or "15m"
+        )
+        raw_think = app.config.get("AI_RESEARCHER_THINK")
+        if raw_think is None:
+            raw_think = os.getenv("AI_RESEARCHER_THINK", "false")
+        think_enabled = (
+            raw_think
+            if isinstance(raw_think, bool)
+            else str(raw_think).strip().lower() in ("1", "true", "yes", "on")
+        )
+        internal_api_url = str(
+            app.config.get("ELDER_INTERNAL_API_URL") or "http://127.0.0.1:5000"
+        ).rstrip("/")
+
+        effective_modules = resolve_effective_modules(app, tenant_id)
+        module_tools = get_tools(enabled_modules=effective_modules, read_only=True)
+        allowed_tools = filter_tools_by_scopes(module_tools, effective_scopes)
+        policy_tool_names = {tool.name for tool in allowed_tools}
+
+        if ollama_transport is None and hasattr(app, "extensions"):
+            ollama_transport = app.extensions.get("ai_researcher_ollama_transport")
+        if elder_transport is None and hasattr(app, "extensions"):
+            elder_transport = app.extensions.get("ai_researcher_elder_transport")
+        if mcp_transport is None and hasattr(app, "extensions"):
+            mcp_transport = app.extensions.get("ai_researcher_mcp_transport")
+
+        yield ("status", {"message": "Connecting to Elder MCP...", "step": 0})
+
+        try:
+            mcp_client = open_hub_mcp_client(
+                app,
+                bearer_token=caller_token,
+                internal_api_url=internal_api_url,
+                timeout=timeout_seconds,
+                elder_transport=elder_transport,
+                mcp_transport=mcp_transport,
+            )
+        except McpUnavailableError as exc:
+            raise AIResearchMcpUnavailableError(str(exc)) from exc
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            *_sanitize_history(list(history) if history is not None else None),
+            {"role": "user", "content": cleaned_query},
+        ]
+
+        steps: list[dict[str, Any]] = []
+        citations_map: dict[tuple[str, str], dict[str, Any]] = {}
+        final_answer = ""
+
+        async with (
+            mcp_client as mcp,
+            _make_async_client(
+                timeout=stream_timeout,
+                transport=ollama_transport,
+            ) as ollama_client,
+        ):
+            try:
+                await mcp.initialize()
+                advertised = await mcp.list_tools()
+            except McpUnavailableError as exc:
+                raise AIResearchMcpUnavailableError(str(exc)) from exc
+
+            # Allowlist is frozen here; tool output can never widen it.
+            offered = select_readonly_tools(advertised, policy_tool_names)
+            allowed_tool_names = {t["name"] for t in offered}
+            max_tools = int(
+                app.config.get("AI_RESEARCHER_MAX_TOOLS")
+                or os.getenv("AI_RESEARCHER_MAX_TOOLS")
+                or DEFAULT_MAX_TOOLS_PER_CALL
+            )
+            focused_tools = select_relevant_tools(
+                offered,
+                cleaned_query,
+                max_tools=max_tools,
+            )
+            ollama_tools = to_ollama_tools_from_mcp(focused_tools)
+
+            for step_idx in range(1, step_limit + 1):
+                yield (
+                    "status",
+                    {
+                        "message": f"Thinking with {selected_model} (step {step_idx}/{step_limit})...",
+                        "step": step_idx,
+                    },
+                )
+                payload = {
+                    "model": selected_model,
+                    "messages": messages,
+                    "tools": ollama_tools,
+                    "stream": True,
+                    "think": think_enabled,
+                    "keep_alive": keep_alive,
+                }
+                content_parts: list[str] = []
+                tool_calls: list[dict[str, Any]] = []
+                saw_message = False
+
+                try:
+                    async with ollama_client.stream(
+                        "POST", f"{ollama_url}/api/chat", json=payload
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            raw_err = await resp.aread()
+                            detail = raw_err.decode("utf-8", errors="replace").strip()[
+                                :300
+                            ]
+                            raise OllamaUnavailableError(
+                                f"Ollama returned HTTP {resp.status_code}: {detail}"
+                            )
+                        async for line in resp.aiter_lines():
+                            stripped = line.strip()
+                            if not stripped:
+                                continue
+                            try:
+                                chunk = json.loads(stripped)
+                            except ValueError as exc:
+                                raise OllamaUnavailableError(
+                                    "Ollama returned invalid JSON response"
+                                ) from exc
+                            if isinstance(chunk, dict) and chunk.get("error"):
+                                raise OllamaUnavailableError(
+                                    f"Ollama error: {chunk['error']}"
+                                )
+                            msg = (
+                                chunk.get("message")
+                                if isinstance(chunk, dict)
+                                else None
+                            )
+                            if not isinstance(msg, dict):
+                                continue
+                            saw_message = True
+                            chunk_tool_calls = msg.get("tool_calls") or []
+                            if isinstance(chunk_tool_calls, list) and chunk_tool_calls:
+                                tool_calls.extend(chunk_tool_calls)
+                            delta = msg.get("content") or ""
+                            if isinstance(delta, str) and delta:
+                                content_parts.append(delta)
+                                if not tool_calls:
+                                    yield ("token", {"delta": delta})
+                except httpx.TimeoutException as exc:
+                    raise OllamaUnavailableError(
+                        f"Ollama timed out after {max(timeout_seconds, 180.0):.0f}s "
+                        f"while running {selected_model} (model may still be loading "
+                        f"or prompt is large)"
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise OllamaUnavailableError(
+                        f"Unable to reach Ollama at {ollama_url}: {exc}"
+                    ) from exc
+
+                if not saw_message:
+                    raise OllamaUnavailableError(
+                        "Ollama response missing assistant message payload"
+                    )
+
+                assistant_content = "".join(content_parts)
+                assistant_msg: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": assistant_content,
+                }
+                if tool_calls:
+                    assistant_msg["tool_calls"] = tool_calls
+                messages.append(assistant_msg)
+
+                if not tool_calls:
+                    final_answer = assistant_content.strip()
+                    break
+
+                for call_idx, tc in enumerate(tool_calls):
+                    fn = tc.get("function") if isinstance(tc, dict) else {}
+                    tool_name = str((fn or {}).get("name") or "")
+                    parsed_args = _parse_tool_arguments((fn or {}).get("arguments"))
+
+                    yield (
+                        "status",
+                        {
+                            "message": f"Running tool {tool_name}...",
+                            "step": step_idx,
+                        },
+                    )
+
+                    logger.info(
+                        "ai_researcher_tool_call",
+                        extra={
+                            "tenant_id": tenant_id,
+                            "caller_sub": caller_sub_clean,
+                            "model": selected_model,
+                            "step": step_idx,
+                            "tool": tool_name,
+                        },
+                    )
+
+                    try:
+                        if tool_name not in allowed_tool_names:
+                            raise PermissionError(
+                                f"Tool {tool_name!r} is not permitted for caller scopes"
+                            )
+                        if call_idx >= MAX_TOOL_CALLS_PER_STEP:
+                            raise ValueError(
+                                f"Too many tool calls in one step (max {MAX_TOOL_CALLS_PER_STEP})"
+                            )
+                        try:
+                            result = await mcp.call_tool(tool_name, parsed_args)
+                        except McpUnavailableError as exc:
+                            raise AIResearchMcpUnavailableError(str(exc)) from exc
+                        extract_citations_from_result(tool_name, result, citations_map)
+                        serialized = truncate_tool_result(result)
+                        step_record: dict[str, Any] = {
+                            "step": step_idx,
+                            "tool": tool_name,
+                            "endpoint": (
+                                TOOL_BY_NAME[tool_name].endpoint_path
+                                if tool_name in TOOL_BY_NAME
+                                else None
+                            ),
+                            "arguments": parsed_args,
+                            "status": "ok",
+                            "result_preview": serialized[:600],
+                        }
+                        tool_msg_content = json.dumps(
+                            {"tool": tool_name, "untrusted_data": serialized}
+                        )
+                    except (
+                        McpToolError,
+                        PermissionError,
+                        ValueError,
+                        KeyError,
+                    ) as exc:
+                        err_text = str(exc)
+                        step_record = {
+                            "step": step_idx,
+                            "tool": tool_name,
+                            "endpoint": (
+                                TOOL_BY_NAME[tool_name].endpoint_path
+                                if tool_name in TOOL_BY_NAME
+                                else None
+                            ),
+                            "arguments": parsed_args,
+                            "status": "error",
+                            "error": err_text,
+                        }
+                        tool_msg_content = json.dumps({"error": err_text})
+
+                    steps.append(step_record)
+                    yield ("step", step_record)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "content": tool_msg_content,
+                        }
+                    )
+
+            if not final_answer:
+                yield (
+                    "status",
+                    {
+                        "message": "Synthesizing final answer...",
+                        "step": step_limit + 1,
+                    },
+                )
+                synthesis_payload = {
+                    "model": selected_model,
+                    "messages": messages,
+                    "stream": True,
+                    "think": think_enabled,
+                    "keep_alive": keep_alive,
+                }
+                synth_parts: list[str] = []
+                try:
+                    async with ollama_client.stream(
+                        "POST",
+                        f"{ollama_url}/api/chat",
+                        json=synthesis_payload,
+                    ) as synth_resp:
+                        if synth_resp.status_code >= 400:
+                            raise OllamaUnavailableError(
+                                f"Ollama synthesis returned HTTP {synth_resp.status_code}"
+                            )
+                        async for line in synth_resp.aiter_lines():
+                            stripped = line.strip()
+                            if not stripped:
+                                continue
+                            try:
+                                chunk = json.loads(stripped)
+                            except ValueError as exc:
+                                raise OllamaUnavailableError(
+                                    "Ollama synthesis returned invalid JSON"
+                                ) from exc
+                            if isinstance(chunk, dict) and chunk.get("error"):
+                                raise OllamaUnavailableError(
+                                    f"Ollama error: {chunk['error']}"
+                                )
+                            synth_msg = (
+                                chunk.get("message")
+                                if isinstance(chunk, dict)
+                                else None
+                            )
+                            if isinstance(synth_msg, dict):
+                                delta = synth_msg.get("content") or ""
+                                if isinstance(delta, str) and delta:
+                                    synth_parts.append(delta)
+                                    yield ("token", {"delta": delta})
+                except httpx.TimeoutException as exc:
+                    raise OllamaUnavailableError(
+                        f"Ollama synthesis timed out after "
+                        f"{max(timeout_seconds, 180.0):.0f}s while running "
+                        f"{selected_model}"
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise OllamaUnavailableError(
+                        f"Unable to reach Ollama for final synthesis: {exc}"
+                    ) from exc
+                final_answer = "".join(synth_parts).strip()
+
+        if not final_answer:
+            raise OllamaUnavailableError("Ollama returned an empty research answer")
+
+        yield (
+            "done",
+            {
+                "answer": final_answer,
+                "model": selected_model,
+                "steps": steps,
+                "citations": list(citations_map.values()),
+                "tool_count": len(offered),
+                "enabled_modules": effective_modules,
+            },
+        )
+    except AIResearchValidationError as exc:
+        yield ("error", {"error": "INVALID_REQUEST", "message": str(exc)})
+    except AIResearchPermissionError as exc:
+        yield ("error", {"error": "FORBIDDEN", "message": str(exc)})
+    except AIResearchMcpUnavailableError as exc:
+        logger.warning("ai_research_mcp_unavailable", extra={"error": str(exc)[:300]})
+        yield (
+            "error",
+            {
+                "error": "MCP_UNAVAILABLE",
+                "message": "The Elder MCP service is currently unavailable",
+            },
+        )
+    except OllamaUnavailableError as exc:
+        yield ("error", {"error": "OLLAMA_UNAVAILABLE", "message": str(exc)})
