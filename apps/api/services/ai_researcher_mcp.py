@@ -72,9 +72,6 @@ DEFAULT_MAX_TOOLS_PER_CALL = 12
 _CORE_DISCOVERY_TOOLS: tuple[str, ...] = (
     "universal_search",
     "search_entities",
-    "search_graph",
-    "resolve_ref",
-    "get_ref_backlinks",
 )
 
 _DOMAIN_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -90,6 +87,10 @@ _DOMAIN_SYNONYMS: dict[str, tuple[str, ...]] = {
     "db": ("data", "store", "stores"),
     "ticket": ("helpdesk", "tickets"),
     "tickets": ("helpdesk", "tickets"),
+    "assigned": ("issue", "issues", "identity", "identities", "helpdesk"),
+    "assignee": ("issue", "issues", "identity", "identities"),
+    "issue": ("issue", "issues", "project", "projects"),
+    "issues": ("issue", "issues", "project", "projects"),
     "cve": ("vulnerability", "vulnerabilities", "sbom"),
     "vuln": ("vulnerability", "vulnerabilities"),
     "vulns": ("vulnerability", "vulnerabilities"),

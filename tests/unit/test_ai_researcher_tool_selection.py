@@ -46,9 +46,6 @@ class TestSelectRelevantTools:
         names = [t["name"] for t in selected]
         assert len(names) == 8
         assert "universal_search" in names
-        assert "search_graph" in names
-        assert "resolve_ref" in names
-        assert "get_ref_backlinks" in names
         assert "list_vulnerabilities" in names
         assert "get_vulnerability" in names
 
