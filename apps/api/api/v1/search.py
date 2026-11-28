@@ -905,8 +905,9 @@ async def stream_ai_research_endpoint():
 
     async def _tracked_sse():
         try:
-            async for chunk in iter_sse_with_keepalive(event_stream):
-                yield chunk
+            async with app_obj.app_context():
+                async for chunk in iter_sse_with_keepalive(event_stream):
+                    yield chunk
         finally:
             _ai_research_inflight.release(limit_key)
 
