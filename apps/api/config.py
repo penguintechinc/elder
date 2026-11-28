@@ -210,6 +210,7 @@ class Config:
         "AI_RESEARCHER_TIMEOUT_SECONDS", default=95.0, cast=float
     )
     AI_RESEARCHER_KEEP_ALIVE = config("AI_RESEARCHER_KEEP_ALIVE", default="30m")
+    AI_RESEARCHER_THINK = config("AI_RESEARCHER_THINK", default=False, cast=bool)
     ELDER_INTERNAL_API_URL = config(
         "ELDER_INTERNAL_API_URL", default="http://127.0.0.1:5000"
     )

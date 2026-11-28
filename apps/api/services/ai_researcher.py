@@ -591,6 +591,14 @@ async def run_ai_research(
         or os.getenv("AI_RESEARCHER_KEEP_ALIVE")
         or "15m"
     )
+    raw_think = app.config.get("AI_RESEARCHER_THINK")
+    if raw_think is None:
+        raw_think = os.getenv("AI_RESEARCHER_THINK", "false")
+    think_enabled = (
+        raw_think
+        if isinstance(raw_think, bool)
+        else str(raw_think).strip().lower() in ("1", "true", "yes", "on")
+    )
     internal_api_url = str(
         app.config.get("ELDER_INTERNAL_API_URL") or "http://127.0.0.1:5000"
     ).rstrip("/")
@@ -662,6 +670,7 @@ async def run_ai_research(
                 "messages": messages,
                 "tools": ollama_tools,
                 "stream": False,
+                "think": think_enabled,
                 "keep_alive": keep_alive,
             }
             try:
@@ -784,6 +793,7 @@ async def run_ai_research(
                 "model": selected_model,
                 "messages": messages,
                 "stream": False,
+                "think": think_enabled,
                 "keep_alive": keep_alive,
             }
             try:
