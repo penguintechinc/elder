@@ -235,15 +235,11 @@ export default function OrganizationDetail() {
 
   // Relationship Graph Section Component
   const RelationshipGraphSection = ({ organizationId }: { organizationId: string }) => {
-    const { data: graphData, isLoading } = useQuery({
+    const { data: graphData, isLoading, isError } = useQuery({
       queryKey: ['organization-graph', organizationId],
       queryFn: () => api.getOrganizationGraph(parseInt(organizationId), 3),
       enabled: !!organizationId,
     })
-
-    console.log('RelationshipGraphSection: organizationId:', organizationId);
-    console.log('RelationshipGraphSection: isLoading:', isLoading);
-    console.log('RelationshipGraphSection: graphData:', graphData);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- NetworkGraph expects a different GraphNode type
     const handleNodeClick = (node: any) => {
@@ -251,7 +247,6 @@ export default function OrganizationDetail() {
     }
 
     if (isLoading) {
-      console.log('RelationshipGraphSection: Rendering loading state');
       return (
         <div className="flex items-center justify-center h-[500px]">
           <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
@@ -259,35 +254,35 @@ export default function OrganizationDetail() {
       )
     }
 
-    if (!graphData) {
-      console.log('RelationshipGraphSection: No graphData!');
+    if (isError) {
       return (
-        <div className="flex items-center justify-center h-[500px] bg-slate-50 rounded-lg border-2 border-dashed border-slate-300">
-          <div className="text-center text-slate-500">
-            <p className="text-lg font-medium">No graph data available</p>
-            <p className="text-sm mt-2">Failed to load relationship data</p>
+        <div className="flex items-center justify-center h-[500px] bg-slate-800/50 rounded-lg border border-slate-700">
+          <div className="text-center text-slate-400">
+            <p className="text-lg font-medium">Unable to load relationship data right now</p>
+            <p className="text-sm mt-2">Please try again later</p>
           </div>
         </div>
       )
     }
 
-    if (graphData.nodes.length === 0) {
-      console.log('RelationshipGraphSection: No nodes in graphData');
+    const nodes = graphData?.nodes ?? []
+    const edges = graphData?.edges ?? []
+
+    if (nodes.length === 0) {
       return (
-        <div className="flex items-center justify-center h-[500px] bg-slate-50 rounded-lg border-2 border-dashed border-slate-300">
-          <div className="text-center text-slate-500">
-            <p className="text-lg font-medium">No relationships to display</p>
+        <div className="flex items-center justify-center h-[500px] bg-slate-800/50 rounded-lg border-2 border-dashed border-slate-700">
+          <div className="text-center text-slate-400">
+            <p className="text-lg font-medium">No relationship data yet</p>
             <p className="text-sm mt-2">Create entities and dependencies to see the graph</p>
           </div>
         </div>
       )
     }
 
-    console.log('RelationshipGraphSection: Rendering NetworkGraph with', graphData.nodes.length, 'nodes and', graphData.edges.length, 'edges');
     return (
       <NetworkGraph
-        nodes={graphData.nodes}
-        edges={graphData.edges}
+        nodes={nodes}
+        edges={edges}
         height="500px"
         onNodeClick={handleNodeClick}
       />

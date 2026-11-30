@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, Download, Filter, CheckCircle, XCircle } from 'lucide-react'
 import api from '@/lib/api'
+import { formatSafeDateTime } from '@/lib/dateHelpers'
 import Button from '@/components/Button'
 import Input from '@/components/Input'
 import Card, { CardHeader, CardContent } from '@/components/Card'
@@ -18,7 +19,7 @@ export default function AuditLogs() {
   const [limit] = useState(50)
   const [offset, setOffset] = useState(0)
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['audit-logs', filters, limit, offset],
     queryFn: () => api.getAuditLogs({
       action: filters.action || undefined,
@@ -129,6 +130,10 @@ export default function AuditLogs() {
         <CardContent>
           {isLoading ? (
             <div className="text-center py-8 text-slate-400">Loading logs...</div>
+          ) : isError ? (
+            <div className="text-center py-8 text-slate-400">
+              Unable to load audit logs right now
+            </div>
           ) : logs.length === 0 ? (
             <div className="text-center py-8">
               <FileText className="w-12 h-12 text-slate-500 mx-auto mb-4" />
@@ -151,7 +156,7 @@ export default function AuditLogs() {
                     {logs.map((log: AuditLog) => (
                       <tr key={log.id} className="border-b border-slate-800 hover:bg-slate-800/50">
                         <td className="py-3 px-4 text-sm text-slate-300">
-                          {new Date(log.created_at).toLocaleString()}
+                          {formatSafeDateTime(log.created_at)}
                         </td>
                         <td className={`py-3 px-4 text-sm font-medium ${getActionColor(log.action)}`}>
                           {log.action}

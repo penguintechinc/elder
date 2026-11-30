@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import api from '@/lib/api'
+import { formatSafeDate } from '@/lib/dateHelpers'
 
 interface CostData {
   cost_to_date: number
@@ -24,21 +25,30 @@ interface CostSummaryCardProps {
   resourceId: number
 }
 
-function formatCurrency(amount: number, currency: string = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-  }).format(amount)
+function formatCurrency(amount: number | null | undefined, currency?: string | null): string {
+  const safeAmount = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0
+  const safeCurrency = currency?.trim() || 'USD'
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: safeCurrency,
+      minimumFractionDigits: 2,
+    }).format(safeAmount)
+  } catch {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 2,
+    }).format(safeAmount)
+  }
 }
 
-function formatDate(dateStr: string | null): string {
-  if (!dateStr) return 'N/A'
-  return new Date(dateStr).toLocaleDateString('en-US', {
+function formatDate(dateStr: string | null | undefined): string {
+  return formatSafeDate(dateStr, 'N/A', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-  })
+  }, 'en-US')
 }
 
 export default function CostSummaryCard({ resourceType, resourceId }: CostSummaryCardProps) {
@@ -75,20 +85,20 @@ export default function CostSummaryCard({ resourceType, resourceId }: CostSummar
       <div className="grid grid-cols-2 gap-3 text-sm">
         <div>
           <span className="text-slate-400">Cost to Date</span>
-          <div className="text-white font-medium">{formatCurrency(costs.cost_to_date, costs.currency)}</div>
+          <div className="text-white font-medium">{formatCurrency(costs.cost_to_date ?? 0, costs.currency || 'USD')}</div>
         </div>
         <div>
           <span className="text-slate-400">Year to Date</span>
-          <div className="text-white font-medium">{formatCurrency(costs.cost_ytd, costs.currency)}</div>
+          <div className="text-white font-medium">{formatCurrency(costs.cost_ytd ?? 0, costs.currency || 'USD')}</div>
         </div>
         <div>
           <span className="text-slate-400">Month to Date</span>
-          <div className="text-white font-medium">{formatCurrency(costs.cost_mtd, costs.currency)}</div>
+          <div className="text-white font-medium">{formatCurrency(costs.cost_mtd ?? 0, costs.currency || 'USD')}</div>
         </div>
-        {costs.estimated_monthly_cost !== null && (
+        {costs.estimated_monthly_cost !== null && costs.estimated_monthly_cost !== undefined && (
           <div>
             <span className="text-slate-400">Est. Monthly</span>
-            <div className="text-amber-400 font-medium">{formatCurrency(costs.estimated_monthly_cost, costs.currency)}</div>
+            <div className="text-amber-400 font-medium">{formatCurrency(costs.estimated_monthly_cost, costs.currency || 'USD')}</div>
           </div>
         )}
         <div>

@@ -207,4 +207,52 @@ describe("Discovery page", () => {
     });
     expect(await screen.findByText("14")).toBeTruthy();
   });
+
+  it("shows 'No discovery runs yet' when selected job has empty or missing runs", async () => {
+    vi.mocked(api.getDiscoveryJobs).mockResolvedValue({
+      jobs: [
+        {
+          id: 10,
+          name: "Empty Scan",
+          provider: "network",
+          config_json: { targets: ["10.0.0.0/24"] },
+          schedule_interval: 0,
+          enabled: true,
+        },
+      ],
+    });
+    vi.mocked(api.getDiscoveryJobHistory).mockResolvedValue({
+      history: [],
+      runs: [],
+    });
+
+    renderDiscovery();
+
+    fireEvent.click(await screen.findByText("Empty Scan"));
+    expect(await screen.findByText("No discovery runs yet")).toBeTruthy();
+  });
+
+  it("shows non-alarming error state when discovery history query fails", async () => {
+    vi.mocked(api.getDiscoveryJobs).mockResolvedValue({
+      jobs: [
+        {
+          id: 11,
+          name: "Failing History Scan",
+          provider: "network",
+          config_json: { targets: ["10.0.0.0/24"] },
+          schedule_interval: 0,
+          enabled: true,
+        },
+      ],
+    });
+    vi.mocked(api.getDiscoveryJobHistory).mockRejectedValue(new Error("500"));
+
+    renderDiscovery();
+
+    fireEvent.click(await screen.findByText("Failing History Scan"));
+    expect(
+      await screen.findByText("Unable to load discovery run history right now"),
+    ).toBeTruthy();
+    expect(screen.queryByText("No discovery runs yet")).toBeNull();
+  });
 });
