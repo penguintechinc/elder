@@ -1040,10 +1040,7 @@ where
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>> {
-    let cleaned: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if cleaned.is_empty() {
         return Ok(Vec::new());
     }
@@ -1077,9 +1074,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>> {
                     b'+' => 62,
                     b'/' => 63,
                     _ => {
-                        return Err(CliError::Format(format!(
-                            "invalid base64 byte 0x{b:02x}"
-                        )));
+                        return Err(CliError::Format(format!("invalid base64 byte 0x{b:02x}")));
                     }
                 };
             }

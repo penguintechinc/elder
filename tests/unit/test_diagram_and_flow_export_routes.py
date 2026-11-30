@@ -3,12 +3,26 @@
 import base64
 import io
 import json
+import sys
+import types
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from PIL import Image
+
+try:
+    import google.cloud.firestore_v1  # noqa: F401
+except ImportError:
+    _g_mod = sys.modules.setdefault("google", types.ModuleType("google"))
+    _gc_mod = sys.modules.setdefault("google.cloud", types.ModuleType("google.cloud"))
+    _g_mod.cloud = _gc_mod
+    _fs_mod = types.ModuleType("google.cloud.firestore_v1")
+    _fs_mod.aggregation = types.ModuleType("google.cloud.firestore_v1.aggregation")
+    sys.modules["google.cloud.firestore_v1"] = _fs_mod
+    _gc_mod.firestore_v1 = _fs_mod
+
 from pydal import DAL, Field
 from quart import Quart, g, request
 

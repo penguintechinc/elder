@@ -1132,17 +1132,8 @@ mod tests {
         let diag_matches = cmd
             .clone()
             .try_get_matches_from([
-                "elder",
-                "diagram",
-                "export",
-                "42",
-                "--format",
-                "svg",
-                "--opaque",
-                "--bg",
-                "#102030",
-                "--output",
-                "arch.svg",
+                "elder", "diagram", "export", "42", "--format", "svg", "--opaque", "--bg",
+                "#102030", "--output", "arch.svg",
             ])
             .expect("diagram export should parse");
         let (_, diag_sub) = diag_matches.subcommand().unwrap();

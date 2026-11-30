@@ -1365,13 +1365,7 @@ async fn diagram_and_flow_export_commands_write_files_and_print_metadata() {
     let diag_out = tmp.path().join("nested").join("diagram-42.png");
     let diag_out_str = diag_out.to_str().unwrap().to_string();
     let (res, out_diag, _) = run_cli(
-        &[
-            "diagram",
-            "export",
-            "42",
-            "--output",
-            &diag_out_str,
-        ],
+        &["diagram", "export", "42", "--output", &diag_out_str],
         cfg_path.clone(),
         &store,
         b"",
