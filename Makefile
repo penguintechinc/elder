@@ -565,7 +565,10 @@ LICENSE_ALLOW := MIT;MIT License;MIT-0;MIT-CMU;MIT No Attribution;BSD License;BS
 #   google-crc32c (apps/worker): real license is Apache-2.0 (LICENSE bundled in
 #   the wheel), but 1.8.0 exposes no License field, License-Expression, or
 #   License classifier, so pip-licenses reports UNKNOWN. Ignore it specifically.
-LICENSE_IGNORE_PKGS := google-crc32c
+#   resvg_py (root): real license is MIT (dist-info/licenses/LICENSE bundled in
+#   the 0.5.0 wheel), but METADATA exposes no License/License-Expression field
+#   or classifier, so pip-licenses reports UNKNOWN. Ignore it specifically.
+LICENSE_IGNORE_PKGS := google-crc32c resvg_py
 # App dependency trees scanned in addition to the root venv.
 LICENSE_APP_REQS := apps/worker/requirements.txt apps/mcp/requirements.txt
 license-check-deps: ## Flag AGPL/GPL-incompatible OSS dependency licenses (Python + npm)
