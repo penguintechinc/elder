@@ -153,10 +153,6 @@ async def test_retention_policy_crud(app, async_client, world):
     assert r.status_code == 404
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: cleanup filters with `enabled is True` (Python identity, not SQL)",
-)
 @pytest.mark.asyncio
 async def test_audit_cleanup_dry_run(app, async_client, world):
     """Cleanup should report the dry-run plan (currently a 500)."""

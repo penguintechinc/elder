@@ -890,10 +890,6 @@ async def test_shift_history_unknown_rotation_is_404(oc: dict[str, Any]) -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: shift history selects db.on_call_shifts.ALL, which penguin-dal does not support",
-)
 @pytest.mark.parametrize(
     "qs",
     [
