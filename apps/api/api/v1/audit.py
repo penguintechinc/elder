@@ -293,7 +293,7 @@ def cleanup_audit_logs():
         # Get all enabled retention policies
         policies = db(
             (db.audit_retention_policies.id > 0)
-            & (db.audit_retention_policies.enabled is True)
+            & (db.audit_retention_policies.enabled == True)  # noqa: E712
         ).select()
 
         results = {}
