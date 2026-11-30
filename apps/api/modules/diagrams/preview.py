@@ -132,8 +132,14 @@ def extract_preview_from_content(
 
         position = node.get("position")
         pos_dict = position if isinstance(position, dict) else {}
-        x = _safe_float(pos_dict.get("x"), float(idx * 180))
-        y = _safe_float(pos_dict.get("y"), 0.0)
+        x = _safe_float(
+            pos_dict.get("x") if "x" in pos_dict else node.get("x"),
+            float(idx * 180),
+        )
+        y = _safe_float(
+            pos_dict.get("y") if "y" in pos_dict else node.get("y"),
+            0.0,
+        )
 
         data = node.get("data")
         data_dict = data if isinstance(data, dict) else {}
@@ -167,6 +173,9 @@ def extract_preview_from_content(
             data_dict.get("label")
             or data_dict.get("name")
             or data_dict.get("title")
+            or node.get("label")
+            or node.get("name")
+            or node.get("title")
             or ""
         )
         color = _safe_color(
