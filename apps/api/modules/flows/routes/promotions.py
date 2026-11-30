@@ -144,7 +144,7 @@ async def get_promotion(promotion_id: str):
         return ApiResponse.error("Tenant not found", 403)
 
     if not promotion_id.isdigit():
-        return ApiResponse.not_found("Promotion not found")
+        return ApiResponse.not_found("Promotion")
 
     # Capture db in request context BEFORE threadpool
     db = current_app.db

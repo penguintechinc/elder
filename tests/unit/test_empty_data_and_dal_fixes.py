@@ -14,6 +14,7 @@ except ImportError:
     sys.modules["croniter"] = MagicMock()
 
 from apps.api.api.v1.logs import get_logs, search_logs
+from apps.api.modules.access_reviews.routes.access_reviews import get_my_reviews
 from apps.api.modules.flows.routes.promotions import get_promotion, list_promotions
 from apps.api.modules.services_oncall.routes.on_call_rotations_history import (
     get_shift_history,
@@ -288,3 +289,27 @@ async def test_promotions_per_page_zero_and_non_numeric_id():
         ):
             resp, status = await _unwrap(get_promotion)("not-a-number")
     assert status == 404
+    err_body = await resp.get_json()
+    assert err_body["error"] == "Promotion not found"
+
+
+@pytest.mark.asyncio
+async def test_access_reviews_my_reviews_uses_g_current_user():
+    """get_my_reviews reads g.current_user.id (not g.user.id) and returns 200 on empty."""
+    app = Quart(__name__)
+    fake_service = MagicMock()
+    fake_service.get_reviews_for_owner.return_value = []
+
+    async with app.test_request_context("/access-reviews/my-reviews"):
+        g.current_user = SimpleNamespace(id=1)
+        with patch(
+            "apps.api.modules.access_reviews.routes.access_reviews.get_service",
+            return_value=fake_service,
+        ):
+            resp, status = _unwrap(get_my_reviews)()
+    assert status == 200
+    body = await resp.get_json()
+    assert body == {"reviews": []}
+    fake_service.get_reviews_for_owner.assert_called_once_with(
+        owner_identity_id=1, status=None
+    )
