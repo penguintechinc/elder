@@ -1,21 +1,26 @@
-"""Diagram export endpoints (JSON, SVG, raster formats).
+"""Diagram export endpoints (JSON, SVG, PNG, JPG).
 
 Provides diagram export in multiple formats:
 - JSON: Raw diagram content
-- SVG: Rendered as SVG markup (dependency-free)
-- PNG/PDF: Raster exports (feature-flagged, 501 if disabled)
+- SVG: Rendered as SVG markup
+- PNG/JPG: Raster exports via render_cache (opt-out kill-switch: elder.disable-diagram-raster-export)
 """
 
 # flake8: noqa: E501
 
+import base64
+import hashlib
 import html
+import io
+import json
 import logging
-from datetime import datetime, timezone
+import re
 
-from quart import Blueprint, current_app, g, jsonify, request, send_file
+from quart import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from apps.api.auth.decorators import login_required, require_scope
 from apps.api.common.flags.posthog_client import flag_enabled
+from apps.api.services.render_cache import get_or_render, render_diagram_svg
 from apps.api.utils.api_responses import ApiResponse
 from apps.api.utils.async_utils import run_in_threadpool
 
@@ -24,6 +29,127 @@ from .diagrams import _can_read_diagram, _get_tenant_id
 logger = logging.getLogger(__name__)
 
 export_bp = Blueprint("diagram_export", __name__)
+
+_VALID_EXPORT_FORMATS = ("svg", "png", "jpg", "json")
+_RASTER_FORMATS = ("png", "jpg")
+_MIME_TYPES = {
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "json": "application/json",
+}
+_HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def parse_export_options(fmt_lower: str) -> tuple[dict | None, tuple | None]:
+    """Parse and validate common export query parameters.
+
+    Args:
+        fmt_lower: Normalized lowercase format string.
+
+    Returns:
+        Tuple of (options_dict, None) on success, or (None, error_response) on 400.
+    """
+    transparent_raw = request.args.get("transparent")
+    if fmt_lower == "jpg":
+        transparent = False
+    elif transparent_raw is None:
+        transparent = True
+    else:
+        val = transparent_raw.strip().lower()
+        if val in ("true", "1", "yes"):
+            transparent = True
+        elif val in ("false", "0", "no"):
+            transparent = False
+        else:
+            return None, ApiResponse.error(
+                "Invalid 'transparent' parameter; expected boolean", 400
+            )
+
+    bg_raw = request.args.get("bg")
+    if bg_raw is None or not bg_raw.strip():
+        bg = "#ffffff"
+    else:
+        bg = bg_raw.strip()
+        if not _HEX_COLOR_RE.match(bg):
+            return None, ApiResponse.error(
+                "Invalid 'bg' parameter; expected hex color like #ffffff", 400
+            )
+
+    encoding = (request.args.get("encoding") or "raw").strip().lower()
+    if encoding not in ("raw", "base64"):
+        return None, ApiResponse.error(
+            "Invalid 'encoding' parameter; expected 'raw' or 'base64'", 400
+        )
+
+    return {"transparent": transparent, "bg": bg, "encoding": encoding}, None
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Return True if an If-None-Match header matches the given ETag."""
+    if not if_none_match:
+        return False
+    clean_etag = etag.strip().strip('"')
+    for part in if_none_match.split(","):
+        candidate = part.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        candidate = candidate.strip('"')
+        if candidate == clean_etag:
+            return True
+    return False
+
+
+async def build_export_response(
+    payload_bytes: bytes,
+    fmt_lower: str,
+    etag: str,
+    cached: bool,
+    encoding: str,
+    filename_prefix: str,
+    resource_id: int,
+):
+    """Build 304, base64 JSON envelope, or raw binary attachment response."""
+    clean_etag = etag.strip('"')
+    etag_header = f'"{clean_etag}"'
+    mime_type = _MIME_TYPES[fmt_lower]
+
+    if _etag_matches(request.headers.get("If-None-Match"), clean_etag):
+        return Response(
+            status=304,
+            headers={
+                "ETag": etag_header,
+                "Cache-Control": "private, max-age=0, must-revalidate",
+            },
+        )
+
+    if encoding == "base64":
+        resp = jsonify(
+            {
+                "format": fmt_lower,
+                "mime_type": mime_type,
+                "encoding": "base64",
+                "data": base64.b64encode(payload_bytes).decode("ascii"),
+                "etag": clean_etag,
+                "cached": bool(cached),
+            }
+        )
+        resp.status_code = 200
+        resp.headers["ETag"] = etag_header
+        resp.headers["Cache-Control"] = "private, max-age=0, must-revalidate"
+        return resp
+
+    resp = await send_file(
+        io.BytesIO(payload_bytes),
+        mimetype=mime_type,
+        as_attachment=True,
+        attachment_filename=f"{filename_prefix}-{resource_id}.{fmt_lower}",
+    )
+    resp.headers["ETag"] = etag_header
+    resp.headers["Cache-Control"] = "private, max-age=0, must-revalidate"
+    return resp
 
 
 def _build_svg_from_content(content_json):
@@ -151,21 +277,8 @@ def _svg_empty():
     )
 
 
-@export_bp.route("/<int:diagram_id>/export/json", methods=["GET"])
-@login_required
-@require_scope("diagrams:read")
-async def export_json(diagram_id: int):
-    """Export diagram as JSON (latest version).
-
-    Returns the latest diagram version's content_json as a downloadable
-    application/json file.
-
-    Requires: diagrams:read scope + read access to diagram
-
-    Returns:
-        200: JSON file attachment
-        404: Diagram not found or not accessible
-    """
+async def _handle_diagram_json(diagram_id: int, encoding: str = "raw"):
+    """Export diagram as JSON (latest version)."""
     db = current_app.db
     tenant_id = _get_tenant_id()
 
@@ -176,16 +289,13 @@ async def export_json(diagram_id: int):
     identity_id = claims.get("identity_id")
 
     def get_version_json():
-        # Get diagram
         diagram_row = db(db.dg_diagrams.id == diagram_id).select().first()
         if not diagram_row:
             return None, "not_found"
 
-        # Check read permission (return 404 for both not found and not readable)
         if not _can_read_diagram(db, diagram_row, tenant_id, identity_id):
             return None, "not_found"
 
-        # Get latest version
         version_row = (
             db(db.dg_diagram_versions.diagram_id == diagram_id)
             .select(orderby=~db.dg_diagram_versions.version_number)
@@ -203,36 +313,33 @@ async def export_json(diagram_id: int):
     if status == "no_version":
         return ApiResponse.error("No diagram version found", 404)
 
-    # Return as JSON file attachment
-    import io
-    import json
-
-    json_str = json.dumps(content, indent=2)
-    json_bytes = io.BytesIO(json_str.encode("utf-8"))
-
-    return await send_file(
+    json_bytes = json.dumps(content, indent=2).encode("utf-8")
+    etag = hashlib.sha256(json_bytes).hexdigest()
+    return await build_export_response(
         json_bytes,
-        mimetype="application/json",
-        as_attachment=True,
-        attachment_filename=f"diagram-{diagram_id}.json",
+        "json",
+        etag,
+        False,
+        encoding,
+        "diagram",
+        diagram_id,
     )
 
 
-@export_bp.route("/<int:diagram_id>/export/svg", methods=["GET"])
-@login_required
-@require_scope("diagrams:read")
-async def export_svg(diagram_id: int):
-    """Export diagram as SVG (latest version, dependency-free rendering).
+async def _handle_diagram_image_export(diagram_id: int, fmt_lower: str):
+    """Shared handler for SVG, PNG, and JPG diagram exports."""
+    opts, err = parse_export_options(fmt_lower)
+    if err is not None:
+        return err
 
-    Renders diagram nodes+edges to SVG markup with no external dependencies.
-    Defensive: skips malformed nodes/edges, never returns 500.
+    if fmt_lower in _RASTER_FORMATS:
+        distinct_id = f"diagram-{diagram_id}"
+        raster_disabled = flag_enabled(
+            "elder.disable-diagram-raster-export", distinct_id, default=False
+        )
+        if raster_disabled:
+            return ApiResponse.error(f"Raster export ({fmt_lower}) is disabled", 501)
 
-    Requires: diagrams:read scope + read access to diagram
-
-    Returns:
-        200: SVG image attachment
-        404: Diagram not found or not accessible
-    """
     db = current_app.db
     tenant_id = _get_tenant_id()
 
@@ -242,80 +349,144 @@ async def export_svg(diagram_id: int):
     claims = getattr(g, "claims", {}) or {}
     identity_id = claims.get("identity_id")
 
-    def get_version_svg():
-        # Get diagram
+    def fetch_and_render():
         diagram_row = db(db.dg_diagrams.id == diagram_id).select().first()
         if not diagram_row:
             return None, "not_found"
 
-        # Check read permission (return 404 for both not found and not readable)
+        # Enforce tenant isolation and read permission BEFORE accessing S3 cache.
         if not _can_read_diagram(db, diagram_row, tenant_id, identity_id):
             return None, "not_found"
 
-        # Get latest version
         version_row = (
             db(db.dg_diagram_versions.diagram_id == diagram_id)
             .select(orderby=~db.dg_diagram_versions.version_number)
             .first()
         )
-        if not version_row:
-            content = {}
-        else:
-            content = version_row.content_json or {}
+        content = version_row.content_json or {} if version_row else {}
 
-        return content, "ok"
+        shapes = (
+            [s.as_dict() for s in db(db.dg_shapes.diagram_id == diagram_id).select()]
+            if hasattr(db, "dg_shapes")
+            else []
+        )
+        connectors = (
+            [
+                c.as_dict()
+                for c in db(db.dg_connectors.diagram_id == diagram_id).select()
+            ]
+            if hasattr(db, "dg_connectors")
+            else []
+        )
 
-    content, status = await run_in_threadpool(get_version_svg)
+        source_payload = {
+            "content_json": content,
+            "shapes": shapes,
+            "connectors": connectors,
+        }
+        result = get_or_render(
+            tenant_id=tenant_id,
+            kind="diagram",
+            resource_id=diagram_id,
+            source_payload=source_payload,
+            fmt=fmt_lower,
+            render_svg_fn=lambda: render_diagram_svg(
+                content,
+                transparent=opts["transparent"],
+                bg=opts["bg"],
+                shapes=shapes or None,
+                connectors=connectors or None,
+            ),
+            transparent=opts["transparent"],
+            bg=opts["bg"],
+        )
+        return result, "ok"
+
+    result, status = await run_in_threadpool(fetch_and_render)
 
     if status == "not_found":
         return ApiResponse.error("Diagram not found", 404)
 
-    # Build SVG
-    svg_str = _build_svg_from_content(content)
-
-    import io
-
-    svg_bytes = io.BytesIO(svg_str.encode("utf-8"))
-
-    return await send_file(
-        svg_bytes,
-        mimetype="image/svg+xml",
-        as_attachment=True,
-        attachment_filename=f"diagram-{diagram_id}.svg",
+    payload_bytes, etag, cached = result
+    return await build_export_response(
+        payload_bytes,
+        fmt_lower,
+        etag,
+        cached,
+        opts["encoding"],
+        "diagram",
+        diagram_id,
     )
+
+
+@export_bp.route("/<int:diagram_id>/export/json", methods=["GET"])
+@login_required
+@require_scope("diagrams:read")
+async def export_json(diagram_id: int):
+    """Export diagram as JSON (latest version).
+
+    Returns the latest diagram version's content_json as a downloadable
+    application/json file, or base64 JSON envelope when encoding=base64.
+
+    Requires: diagrams:read scope + read access to diagram
+
+    Returns:
+        200: JSON file attachment or base64 envelope
+        304: Not Modified when If-None-Match matches ETag
+        404: Diagram not found or not accessible
+    """
+    opts, err = parse_export_options("json")
+    if err is not None:
+        return err
+    return await _handle_diagram_json(diagram_id, encoding=opts["encoding"])
+
+
+@export_bp.route("/<int:diagram_id>/export/svg", methods=["GET"])
+@login_required
+@require_scope("diagrams:read")
+async def export_svg(diagram_id: int):
+    """Export diagram as SVG (latest version).
+
+    Requires: diagrams:read scope + read access to diagram
+
+    Returns:
+        200: SVG image attachment or base64 envelope
+        304: Not Modified when If-None-Match matches ETag
+        404: Diagram not found or not accessible
+    """
+    return await _handle_diagram_image_export(diagram_id, "svg")
 
 
 @export_bp.route("/<int:diagram_id>/export/<fmt>", methods=["GET"])
 @login_required
 @require_scope("diagrams:read")
 async def export_raster(diagram_id: int, fmt: str):
-    """Export diagram as raster format (PNG, PDF).
+    """Export diagram in requested format (svg, png, jpg, json).
 
-    PNG and PDF exports are feature-flagged and return 501 if disabled.
-    Valid formats: png, pdf
+    PNG and JPG exports are enabled by default and gated by the opt-out
+    kill-switch ``elder.disable-diagram-raster-export``.
 
     Requires: diagrams:read scope + read access to diagram
 
     Returns:
-        501: Feature not enabled (if flag off)
-        400: Invalid format
+        200: Image/JSON attachment or base64 envelope
+        304: Not Modified when If-None-Match matches ETag
+        400: Invalid format or query parameter
+        404: Diagram not found or not accessible
+        501: Raster export disabled by kill-switch
     """
     fmt_lower = fmt.lower()
 
-    # Validate format
-    if fmt_lower not in ("png", "pdf"):
+    if fmt_lower not in _VALID_EXPORT_FORMATS:
         return ApiResponse.error(
-            f"Unknown export format: {fmt_lower}. Valid: png, pdf", 400
+            f"Unknown export format: {fmt_lower}. Valid: {', '.join(_VALID_EXPORT_FORMATS)}",
+            400,
         )
 
-    # Check raster export flag
-    distinct_id = f"diagram-{diagram_id}"
-    raster_enabled = flag_enabled(
-        "elder.diagrams.export-raster", distinct_id, default=False
-    )
+    if fmt_lower == "json":
+        opts, err = parse_export_options("json")
+        if err is not None:
+            return err
+        return await _handle_diagram_json(diagram_id, encoding=opts["encoding"])
 
-    if not raster_enabled:
-        return ApiResponse.error(f"Raster export ({fmt_lower}) is not enabled", 501)
-
-    # Feature-flagged but not yet implemented
-    return ApiResponse.error(f"Raster export ({fmt_lower}) not yet implemented", 501)
+    return await _handle_diagram_image_export(diagram_id, fmt_lower)

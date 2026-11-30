@@ -123,11 +123,25 @@ where
     W: Write,
     E: Write,
 {
+    let (sub_name, sub_matches) = matches
+        .subcommand()
+        .ok_or_else(|| CliError::Usage("a subcommand is required; run 'elder --help'".into()))?;
+
+    let is_image_export_with_file = matches!(sub_name, "diagram" | "flow")
+        && matches!(
+            sub_matches.subcommand(),
+            Some(("export", exp_m)) if exp_m.get_one::<String>("output").is_some()
+        );
+
     let config_file = ConfigFile::load_from(&ctx.config_path)?;
-    let output_override = matches
-        .get_one::<String>("output")
-        .map(|s| s.parse::<OutputFormat>())
-        .transpose()?;
+    let output_override = if is_image_export_with_file {
+        None
+    } else {
+        matches
+            .get_one::<String>("output")
+            .map(|s| s.parse::<OutputFormat>())
+            .transpose()?
+    };
     let url_override = matches.get_one::<String>("url").map(String::as_str);
     let profile_override = matches.get_one::<String>("profile").map(String::as_str);
     let timeout_override = matches.get_one::<u64>("timeout").copied();
@@ -140,10 +154,6 @@ where
         ctx.stdout_is_tty,
         ctx.env_lookup,
     )?;
-
-    let (sub_name, sub_matches) = matches
-        .subcommand()
-        .ok_or_else(|| CliError::Usage("a subcommand is required; run 'elder --help'".into()))?;
 
     debug!(
         command = %sub_name,
@@ -161,6 +171,8 @@ where
         "ai-research" => handle_ai_research(sub_matches, &settings, ctx).await,
         "runs" => handle_runs(sub_matches, &settings, ctx).await,
         "workers" => handle_workers(sub_matches, &settings, ctx).await,
+        "diagram" => handle_image_export("diagram", sub_matches, &settings, ctx).await,
+        "flow" => handle_image_export("flow", sub_matches, &settings, ctx).await,
         "api" => handle_api(sub_matches, &settings, ctx).await,
         "version" => handle_version(sub_matches, &settings, ctx).await,
         "completions" => handle_completions(sub_matches, ctx),
@@ -937,6 +949,147 @@ fn parse_json_input<R: Read>(raw: &str, stdin: &mut R) -> Result<Value> {
         .map_err(|e| CliError::Usage(format!("invalid JSON for --input: {e}")))
 }
 
+async fn handle_image_export<R, W, E>(
+    resource: &str,
+    matches: &ArgMatches,
+    settings: &ResolvedSettings,
+    ctx: &mut RunContext<'_, R, W, E>,
+) -> Result<()>
+where
+    R: Read,
+    W: Write,
+    E: Write,
+{
+    let (sub, sub_matches) = matches
+        .subcommand()
+        .ok_or_else(|| CliError::Usage(format!("{resource} requires a subcommand")))?;
+    if sub != "export" {
+        return Err(CliError::Usage(format!(
+            "unsupported {resource} subcommand '{sub}'"
+        )));
+    }
+
+    let id = sub_matches
+        .get_one::<i64>("id")
+        .copied()
+        .ok_or_else(|| CliError::Usage("missing required <ID>".into()))?;
+    let fmt = sub_matches
+        .get_one::<String>("format")
+        .map(String::as_str)
+        .unwrap_or("png");
+    let transparent = !sub_matches.get_flag("opaque");
+    let bg = sub_matches
+        .get_one::<String>("bg")
+        .map(String::as_str)
+        .unwrap_or("#ffffff");
+
+    let output_path = sub_matches
+        .get_one::<String>("output")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("{resource}-{id}.{fmt}")));
+
+    let endpoint = match resource {
+        "diagram" => format!("/api/v1/diagrams/{id}/export/{fmt}"),
+        "flow" => format!("/api/v1/flows/pipelines/{id}/export/{fmt}"),
+        other => {
+            return Err(CliError::Usage(format!(
+                "unsupported export resource '{other}'"
+            )));
+        }
+    };
+
+    let query = vec![
+        ("transparent".to_string(), transparent.to_string()),
+        ("bg".to_string(), bg.to_string()),
+        ("encoding".to_string(), "base64".to_string()),
+    ];
+
+    let (client, _) = build_client(settings, ctx.store, ctx.env_lookup)?;
+    let response = client
+        .request(HttpMethod::Get, &endpoint, Some(&query), None)
+        .await?;
+
+    let encoded = response
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::Format("export response missing base64 'data' field".into()))?;
+    let bytes = decode_base64(encoded)?;
+
+    if let Some(parent) = output_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&output_path, &bytes)?;
+
+    let resp_format = response
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or(fmt);
+    let etag = response.get("etag").and_then(Value::as_str).unwrap_or("");
+    let cached = response
+        .get("cached")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let metadata = json!({
+        "path": output_path.display().to_string(),
+        "format": resp_format,
+        "etag": etag,
+        "cached": cached,
+    });
+    write_output(ctx.stdout, &metadata, settings.output)
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>> {
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !cleaned.len().is_multiple_of(4) {
+        return Err(CliError::Format(
+            "invalid base64 payload: length is not a multiple of 4".into(),
+        ));
+    }
+
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let (chunks, _) = cleaned.as_chunks::<4>();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = idx == (cleaned.len() / 4) - 1;
+        let mut vals = [0u8; 4];
+        let mut pad = 0usize;
+        for (i, &b) in chunk.iter().enumerate() {
+            if b == b'=' {
+                if !is_last || i < 2 {
+                    return Err(CliError::Format("invalid base64 padding".into()));
+                }
+                pad += 1;
+                vals[i] = 0;
+            } else {
+                if pad > 0 {
+                    return Err(CliError::Format("invalid base64 padding".into()));
+                }
+                vals[i] = match b {
+                    b'A'..=b'Z' => b - b'A',
+                    b'a'..=b'z' => b - b'a' + 26,
+                    b'0'..=b'9' => b - b'0' + 52,
+                    b'+' => 62,
+                    b'/' => 63,
+                    _ => {
+                        return Err(CliError::Format(format!("invalid base64 byte 0x{b:02x}")));
+                    }
+                };
+            }
+        }
+        out.push((vals[0] << 2) | (vals[1] >> 4));
+        if pad < 2 {
+            out.push((vals[1] << 4) | (vals[2] >> 2));
+        }
+        if pad == 0 {
+            out.push((vals[2] << 6) | vals[3]);
+        }
+    }
+    Ok(out)
+}
+
 async fn handle_api<R, W, E>(
     matches: &ArgMatches,
     settings: &ResolvedSettings,
@@ -1277,4 +1430,29 @@ where
     };
 
     write_output(ctx.stdout, &value, settings.output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_base64;
+
+    #[test]
+    fn decodes_valid_base64_variants() {
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(decode_base64("SGVsbG8h").unwrap(), b"Hello!");
+        assert_eq!(decode_base64("TQ==").unwrap(), b"M");
+        assert_eq!(
+            decode_base64("iVBORw0K\nGgo=").unwrap(),
+            b"\x89PNG\r\n\x1a\n"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_base64_payloads() {
+        assert!(decode_base64("abc").is_err());
+        assert!(decode_base64("ab=d").is_err());
+        assert!(decode_base64("a==d").is_err());
+        assert!(decode_base64("ab$d").is_err());
+    }
 }

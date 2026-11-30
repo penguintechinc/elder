@@ -21,16 +21,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/v1/diagrams/{diagram_id}/export/json",
-    "reason": "binary file download response"
-  },
-  {
-    "method": "GET",
-    "path": "/api/v1/diagrams/{diagram_id}/export/svg",
-    "reason": "binary file download response"
-  },
-  {
-    "method": "GET",
     "path": "/api/v1/import/templates/{resource}/download",
     "reason": "non-JSON response body (raw Response)"
   },

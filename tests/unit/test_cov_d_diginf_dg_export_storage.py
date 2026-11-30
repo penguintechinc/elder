@@ -90,12 +90,13 @@ async def test_export_routes(app, dw):  # noqa: F811
     assert (await call(app, "get", f"{DG}/{did}/export/svg", T("other")))[0] == 404
     # raster
     assert (await call(app, "get", f"{DG}/{did}/export/gif", T()))[0] == 400
-    with patch.object(exp, "flag_enabled", return_value=False):
-        s, d = await call(app, "get", f"{DG}/{did}/export/PNG", T())
-        assert s == 501 and "not enabled" in d["error"]
+    assert (await call(app, "get", f"{DG}/{did}/export/pdf", T()))[0] == 400
     with patch.object(exp, "flag_enabled", return_value=True):
-        s, d = await call(app, "get", f"{DG}/{did}/export/pdf", T())
-        assert s == 501 and "not yet implemented" in d["error"]
+        s, d = await call(app, "get", f"{DG}/{did}/export/PNG", T())
+        assert s == 501 and "disabled" in d["error"]
+    with patch.object(exp, "flag_enabled", return_value=False):
+        s, body = await call(app, "get", f"{DG}/{did}/export/PNG", T())
+        assert s == 200 and body.startswith(b"\x89PNG")
 
 
 def test_redact_and_format():

@@ -90,6 +90,8 @@ pub fn build_cli_from_catalog(catalog: &Catalog) -> Command {
         .subcommand(build_ai_research_cmd())
         .subcommand(build_runs_cmd())
         .subcommand(build_workers_cmd())
+        .subcommand(build_diagram_cmd())
+        .subcommand(build_flow_cmd())
         .subcommand(build_api_cmd())
         .subcommand(build_version_cmd())
         .subcommand(build_completions_cmd())
@@ -805,6 +807,78 @@ fn build_workers_cmd() -> Command {
         )
 }
 
+fn build_image_export_cmd(resource_name: &str, about: &str, id_help: &str) -> Command {
+    Command::new(resource_name.to_string())
+        .about(about.to_string())
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(
+            Command::new("export")
+                .about(format!("Export a {resource_name} as PNG, SVG, or JPG"))
+                .arg(
+                    Arg::new("id")
+                        .required(true)
+                        .value_name("ID")
+                        .value_parser(clap::value_parser!(i64).range(1..))
+                        .help(id_help.to_string()),
+                )
+                .arg(
+                    Arg::new("format")
+                        .long("format")
+                        .short('f')
+                        .value_name("FMT")
+                        .value_parser(["png", "svg", "jpg"])
+                        .default_value("png")
+                        .help("Image export format: png, svg, or jpg"),
+                )
+                .arg(
+                    Arg::new("transparent")
+                        .long("transparent")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("opaque")
+                        .help("Render with a transparent background (default; ignored for jpg)"),
+                )
+                .arg(
+                    Arg::new("opaque")
+                        .long("opaque")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("transparent")
+                        .help("Render with an opaque background using --bg"),
+                )
+                .arg(
+                    Arg::new("bg")
+                        .long("bg")
+                        .value_name("HEX")
+                        .default_value("#ffffff")
+                        .help("Background hex color when opaque (default: #ffffff)"),
+                )
+                .arg(
+                    Arg::new("output")
+                        .long("output")
+                        .value_name("FILE")
+                        .help(format!(
+                            "Output file path (default: {resource_name}-<id>.<fmt>)"
+                        )),
+                ),
+        )
+}
+
+fn build_diagram_cmd() -> Command {
+    build_image_export_cmd(
+        "diagram",
+        "Export Elder architecture and network diagrams",
+        "Diagram ID to export",
+    )
+}
+
+fn build_flow_cmd() -> Command {
+    build_image_export_cmd(
+        "flow",
+        "Export Elder CI/CD workflow pipelines",
+        "Flow pipeline ID to export",
+    )
+}
+
 fn build_api_cmd() -> Command {
     Command::new("api")
         .about("Raw HTTP escape hatch routed through ElderClient")
@@ -1050,5 +1124,51 @@ mod tests {
         assert_eq!(path_param_flag_name("password"), "path-password");
         assert_eq!(path_param_flag_name("api_key"), "path-api-key");
         assert_eq!(path_param_flag_name("village_id"), "village-id");
+    }
+
+    #[test]
+    fn parses_diagram_and_flow_export_flags() {
+        let cmd = build_cli();
+        let diag_matches = cmd
+            .clone()
+            .try_get_matches_from([
+                "elder", "diagram", "export", "42", "--format", "svg", "--opaque", "--bg",
+                "#102030", "--output", "arch.svg",
+            ])
+            .expect("diagram export should parse");
+        let (_, diag_sub) = diag_matches.subcommand().unwrap();
+        let (_, export_sub) = diag_sub.subcommand().unwrap();
+        assert_eq!(export_sub.get_one::<i64>("id").copied(), Some(42));
+        assert_eq!(
+            export_sub.get_one::<String>("format").map(String::as_str),
+            Some("svg")
+        );
+        assert!(export_sub.get_flag("opaque"));
+        assert!(!export_sub.get_flag("transparent"));
+        assert_eq!(
+            export_sub.get_one::<String>("bg").map(String::as_str),
+            Some("#102030")
+        );
+        assert_eq!(
+            export_sub.get_one::<String>("output").map(String::as_str),
+            Some("arch.svg")
+        );
+
+        let flow_matches = cmd
+            .try_get_matches_from(["elder", "flow", "export", "7"])
+            .expect("flow export defaults should parse");
+        let (_, flow_sub) = flow_matches.subcommand().unwrap();
+        let (_, flow_export) = flow_sub.subcommand().unwrap();
+        assert_eq!(flow_export.get_one::<i64>("id").copied(), Some(7));
+        assert_eq!(
+            flow_export.get_one::<String>("format").map(String::as_str),
+            Some("png")
+        );
+        assert!(!flow_export.get_flag("opaque"));
+        assert_eq!(
+            flow_export.get_one::<String>("bg").map(String::as_str),
+            Some("#ffffff")
+        );
+        assert!(flow_export.get_one::<String>("output").is_none());
     }
 }
