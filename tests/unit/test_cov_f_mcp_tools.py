@@ -15,9 +15,14 @@ import httpx
 import pytest
 
 from apps.mcp.client import ElderAPIError, ElderClient
+from apps.mcp.registry import TOOL_BY_NAME, execute_tool
 from apps.mcp.tools import relationships, resources
 from apps.mcp.tools.entities import list_data_stores, update_entity
-from apps.mcp.tools.knowledge import list_stream_executions
+from apps.mcp.tools.knowledge import (
+    export_diagram_image,
+    export_flow_image,
+    list_stream_executions,
+)
 from tests.unit._cov_f_helpers import fake_secret
 
 TOKEN = fake_secret("mcp", "access", "token")
@@ -54,6 +59,12 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ("knowledge", "get_page", "GET", "/api/v1/pages/{slug}"),
     ("knowledge", "list_diagrams", "GET", "/api/v1/diagrams"),
     ("knowledge", "get_diagram", "GET", "/api/v1/diagrams/{diagram_id}"),
+    (
+        "knowledge",
+        "export_diagram_image",
+        "GET",
+        "/api/v1/diagrams/{diagram_id}/export/{fmt}",
+    ),
     ("knowledge", "list_ai_resources", "GET", "/api/v1/ai/resources"),
     ("knowledge", "get_ai_resource", "GET", "/api/v1/ai/resources/{resource_id}"),
     ("knowledge", "list_streams", "GET", "/api/v1/streams"),
@@ -66,6 +77,12 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ),
     ("knowledge", "list_flows", "GET", "/api/v1/flows"),
     ("knowledge", "list_flow_promotions", "GET", "/api/v1/flows/promotions"),
+    (
+        "knowledge",
+        "export_flow_image",
+        "GET",
+        "/api/v1/flows/pipelines/{pipeline_id}/export/{fmt}",
+    ),
     ("operations", "list_oncall_rotations", "GET", "/api/v1/on-call/rotations"),
     (
         "operations",
@@ -251,6 +268,8 @@ def _sentinels(func: Any) -> dict[str, Any]:
             values[name] = {f"k{index}": f"d{index}x"}
         elif "int" in annotation:
             values[name] = 9000 + index
+        elif name == "fmt":
+            values[name] = "svg"
         else:
             values[name] = f"v{index}x"
     return values
@@ -571,3 +590,122 @@ class TestKnowledgeAndResourceTools:
         assert resources.get_audit_logs is resources.list_audit_logs
         for name in resources.__all__:
             assert callable(getattr(resources, name))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("tool_fn", "id_key", "expected_prefix"),
+        [
+            (export_diagram_image, "diagram_id", "/api/v1/diagrams/42/export/"),
+            (export_flow_image, "pipeline_id", "/api/v1/flows/pipelines/42/export/"),
+        ],
+    )
+    async def test_image_export_tools_default_and_custom_params(
+        self,
+        tool_fn: Any,
+        id_key: str,
+        expected_prefix: str,
+    ) -> None:
+        """export_diagram_image and export_flow_image send transparent, bg, and encoding=base64."""
+        upstream = _Upstream(
+            body={
+                "format": "png",
+                "mime_type": "image/png",
+                "encoding": "base64",
+                "data": "iVBORw0KGgo=",
+                "etag": '"abc123"',
+                "cached": False,
+            }
+        )
+        async with upstream.client() as client:
+            default_res = await tool_fn(client, 42)
+            custom_res = await tool_fn(
+                client,
+                42,
+                fmt="SVG",
+                transparent=False,
+                bg="#112233",
+            )
+
+        assert default_res["encoding"] == "base64"
+        assert custom_res["format"] == "png"
+
+        req0 = upstream.requests[0]
+        assert req0.url.path == f"{expected_prefix}png"
+        assert dict(parse_qsl(req0.url.query.decode())) == {
+            "transparent": "true",
+            "bg": "#ffffff",
+            "encoding": "base64",
+        }
+
+        req1 = upstream.requests[1]
+        assert req1.url.path == f"{expected_prefix}svg"
+        assert dict(parse_qsl(req1.url.query.decode())) == {
+            "transparent": "false",
+            "bg": "#112233",
+            "encoding": "base64",
+        }
+        assert id_key in ("diagram_id", "pipeline_id")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bad_fmt",
+        ["exe", "../etc/passwd", "png/../../x", ""],
+    )
+    async def test_image_export_tools_reject_invalid_format(self, bad_fmt: str) -> None:
+        """Invalid or traversal formats fail before issuing any HTTP request."""
+        upstream = _Upstream()
+        async with upstream.client() as client:
+            with pytest.raises(ValueError, match="Unsupported export format"):
+                await export_diagram_image(client, 1, fmt=bad_fmt)
+            with pytest.raises(ValueError, match="Unsupported export format"):
+                await export_flow_image(client, 1, fmt=bad_fmt)
+        assert upstream.requests == []
+
+    @pytest.mark.asyncio
+    async def test_image_export_tools_registered_and_executable_via_registry(
+        self,
+    ) -> None:
+        """Both image export tools are registered as read-only and work via execute_tool."""
+        for name, module in (
+            ("export_diagram_image", "diagrams"),
+            ("export_flow_image", "flows"),
+        ):
+            tool = TOOL_BY_NAME[name]
+            assert tool.read_only is True
+            assert tool.required_module == module
+            assert tool.parameters_schema["properties"]["fmt"]["enum"] == [
+                "png",
+                "svg",
+                "jpg",
+            ]
+
+        upstream = _Upstream(
+            body={
+                "format": "jpg",
+                "mime_type": "image/jpeg",
+                "encoding": "base64",
+                "data": "/9j/4AAQ",
+                "etag": '"etag-1"',
+                "cached": True,
+            }
+        )
+        async with upstream.client() as client:
+            diag = await execute_tool(
+                "export_diagram_image",
+                client,
+                {"diagram_id": "9", "fmt": "jpg", "transparent": "false"},
+                read_only_only=True,
+                allowed_modules=["diagrams"],
+            )
+            flow = await execute_tool(
+                "export_flow_image",
+                client,
+                {"pipeline_id": "11", "fmt": "svg"},
+                read_only_only=True,
+                allowed_modules=["flows"],
+            )
+
+        assert diag["cached"] is True
+        assert flow["etag"] == '"etag-1"'
+        assert upstream.requests[0].url.path == "/api/v1/diagrams/9/export/jpg"
+        assert upstream.requests[1].url.path == "/api/v1/flows/pipelines/11/export/svg"

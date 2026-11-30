@@ -1310,6 +1310,28 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
         handler=knowledge.get_diagram,
     ),
     ToolDefinition(
+        name="export_diagram_image",
+        description="Export a diagram as a base64-encoded PNG, SVG, or JPG image with ETag and cache metadata.",
+        parameters_schema=_params(
+            {
+                "diagram_id": _int("Diagram ID."),
+                "fmt": _str(
+                    "Export image format (png, svg, or jpg; default png).",
+                    enum=["png", "svg", "jpg"],
+                ),
+                "transparent": _bool(
+                    "Render with a transparent background (default true; ignored for jpg)."
+                ),
+                "bg": _str("Background hex color when opaque (default #ffffff)."),
+            },
+            required=("diagram_id",),
+        ),
+        read_only=True,
+        required_module="diagrams",
+        endpoint_path="/api/v1/diagrams/<int:diagram_id>/export/<fmt>",
+        handler=knowledge.export_diagram_image,
+    ),
+    ToolDefinition(
         name="list_ai_resources",
         description="List registered AI models, agents, and AI governance inventory items.",
         parameters_schema=_params(
@@ -1412,6 +1434,28 @@ TOOL_REGISTRY: tuple[ToolDefinition, ...] = (
         required_module="flows",
         endpoint_path="/api/v1/flows/promotions",
         handler=knowledge.list_flow_promotions,
+    ),
+    ToolDefinition(
+        name="export_flow_image",
+        description="Export a CI/CD flow pipeline as a base64-encoded PNG, SVG, or JPG image with ETag and cache metadata.",
+        parameters_schema=_params(
+            {
+                "pipeline_id": _int("Flow pipeline ID."),
+                "fmt": _str(
+                    "Export image format (png, svg, or jpg; default png).",
+                    enum=["png", "svg", "jpg"],
+                ),
+                "transparent": _bool(
+                    "Render with a transparent background (default true; ignored for jpg)."
+                ),
+                "bg": _str("Background hex color when opaque (default #ffffff)."),
+            },
+            required=("pipeline_id",),
+        ),
+        read_only=True,
+        required_module="flows",
+        endpoint_path="/api/v1/flows/pipelines/<int:pipeline_id>/export/<fmt>",
+        handler=knowledge.export_flow_image,
     ),
     # ------------------------------------------------------------------
     # Village ID v1 Resolution & Catalog-Backed API Parity

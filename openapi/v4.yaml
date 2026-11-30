@@ -6059,8 +6059,9 @@ paths:
   /api/v1/diagrams/{diagram_id}/export/json:
     get:
       description: "\nReturns the latest diagram version's content_json as a downloadable\napplication/json\
-        \ file.\n\nRequires: diagrams:read scope + read access to diagram\n\nReturns:\n    200: JSON file\
-        \ attachment\n    404: Diagram not found or not accessible"
+        \ file, or base64 JSON envelope when encoding=base64.\n\nRequires: diagrams:read scope + read\
+        \ access to diagram\n\nReturns:\n    200: JSON file attachment or base64 envelope\n    304: Not\
+        \ Modified when If-None-Match matches ETag\n    404: Diagram not found or not accessible"
       operationId: get_export_json
       parameters:
       - in: path
@@ -6072,9 +6073,9 @@ paths:
       summary: Export diagram as JSON (latest version).
   /api/v1/diagrams/{diagram_id}/export/svg:
     get:
-      description: "\nRenders diagram nodes+edges to SVG markup with no external dependencies.\nDefensive:\
-        \ skips malformed nodes/edges, never returns 500.\n\nRequires: diagrams:read scope + read access\
-        \ to diagram\n\nReturns:\n    200: SVG image attachment\n    404: Diagram not found or not accessible"
+      description: "\nRequires: diagrams:read scope + read access to diagram\n\nReturns:\n    200: SVG\
+        \ image attachment or base64 envelope\n    304: Not Modified when If-None-Match matches ETag\n\
+        \    404: Diagram not found or not accessible"
       operationId: get_export_svg
       parameters:
       - in: path
@@ -6083,12 +6084,14 @@ paths:
         schema:
           type: integer
       responses: {}
-      summary: Export diagram as SVG (latest version, dependency-free rendering).
+      summary: Export diagram as SVG (latest version).
   /api/v1/diagrams/{diagram_id}/export/{fmt}:
     get:
-      description: "\nPNG and PDF exports are feature-flagged and return 501 if disabled.\nValid formats:\
-        \ png, pdf\n\nRequires: diagrams:read scope + read access to diagram\n\nReturns:\n    501: Feature\
-        \ not enabled (if flag off)\n    400: Invalid format"
+      description: "\nPNG and JPG exports are enabled by default and gated by the opt-out\nkill-switch\
+        \ ``elder.disable-diagram-raster-export``.\n\nRequires: diagrams:read scope + read access to diagram\n\
+        \nReturns:\n    200: Image/JSON attachment or base64 envelope\n    304: Not Modified when If-None-Match\
+        \ matches ETag\n    400: Invalid format or query parameter\n    404: Diagram not found or not\
+        \ accessible\n    501: Raster export disabled by kill-switch"
       operationId: get_export_raster
       parameters:
       - in: path
@@ -6102,7 +6105,7 @@ paths:
         schema:
           type: string
       responses: {}
-      summary: Export diagram as raster format (PNG, PDF).
+      summary: Export diagram in requested format (svg, png, jpg, json).
   /api/v1/diagrams/{diagram_id}/shares:
     get:
       description: "\nRequires: diagrams:read scope\n\nReturns:\n    200: List of shares\n    404: Diagram\
@@ -6766,6 +6769,30 @@ paths:
           type: string
       responses: {}
       summary: Update credential configuration.
+  /api/v1/flows/pipelines/{pipeline_id}/export/{fmt}:
+    get:
+      description: '
+
+        Supports ``transparent``, ``bg``, ``encoding=base64``, and
+
+        ``ETag`` / ``If-None-Match`` -> ``304 Not Modified``.
+
+
+        Requires: flows:read scope + tenant ownership.'
+      operationId: get_export_pipeline
+      parameters:
+      - in: path
+        name: pipeline_id
+        required: true
+        schema:
+          type: integer
+      - in: path
+        name: fmt
+        required: true
+        schema:
+          type: string
+      responses: {}
+      summary: Export a pipeline (flow) as SVG, PNG, JPG, or JSON.
   /api/v1/flows/promotions:
     get:
       description: ''

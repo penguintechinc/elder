@@ -1316,3 +1316,115 @@ async fn workers_subcommands_cover_fleet_lifecycle_and_table_columns() {
     assert_eq!(reqs[5].method, "DELETE");
     assert_eq!(reqs[5].target, "/api/v1/admin/workers/wrk-01");
 }
+
+#[tokio::test]
+async fn diagram_and_flow_export_commands_write_files_and_print_metadata() {
+    // Base64 for "\x89PNG\r\n\x1a\n"
+    let png_b64 = "iVBORw0KGgo=";
+    // Base64 for "<svg/>"
+    let svg_b64 = "PHN2Zy8+";
+
+    let server = MockServer::start(move |req| {
+        let path = req.target.split('?').next().unwrap_or("");
+        match (req.method.as_str(), path) {
+            ("GET", "/api/v1/diagrams/42/export/png") => MockResponse::json(
+                200,
+                json!({
+                    "format": "png",
+                    "mime_type": "image/png",
+                    "encoding": "base64",
+                    "data": png_b64,
+                    "etag": "\"diag-etag-42\"",
+                    "cached": false
+                }),
+            ),
+            ("GET", "/api/v1/flows/pipelines/7/export/svg") => MockResponse::json(
+                200,
+                json!({
+                    "format": "svg",
+                    "mime_type": "image/svg+xml",
+                    "encoding": "base64",
+                    "data": svg_b64,
+                    "etag": "\"flow-etag-7\"",
+                    "cached": true
+                }),
+            ),
+            _ => MockResponse::json(404, json!({"error": "not found"})),
+        }
+    })
+    .await;
+
+    let tmp = TempDir::new().unwrap();
+    let cfg_path = tmp.path().join("config.toml");
+    let store = MemoryCredentialStore::new();
+    let env = [
+        ("ELDER_API_URL", server.base_url.as_str()),
+        ("ELDER_TOKEN", "export-test-jwt"),
+    ];
+
+    let diag_out = tmp.path().join("nested").join("diagram-42.png");
+    let diag_out_str = diag_out.to_str().unwrap().to_string();
+    let (res, out_diag, _) = run_cli(
+        &[
+            "diagram",
+            "export",
+            "42",
+            "--output",
+            &diag_out_str,
+        ],
+        cfg_path.clone(),
+        &store,
+        b"",
+        &env,
+    )
+    .await;
+    res.unwrap();
+
+    assert_eq!(std::fs::read(&diag_out).unwrap(), b"\x89PNG\r\n\x1a\n");
+    let diag_meta: Value = serde_json::from_str(&out_diag).unwrap();
+    assert_eq!(diag_meta["path"], diag_out_str);
+    assert_eq!(diag_meta["format"], "png");
+    assert_eq!(diag_meta["etag"], "\"diag-etag-42\"");
+    assert_eq!(diag_meta["cached"], false);
+
+    let flow_out = tmp.path().join("pipeline-7.svg");
+    let flow_out_str = flow_out.to_str().unwrap().to_string();
+    let (res, out_flow, _) = run_cli(
+        &[
+            "flow",
+            "export",
+            "7",
+            "--format",
+            "svg",
+            "--opaque",
+            "--bg",
+            "#102030",
+            "--output",
+            &flow_out_str,
+        ],
+        cfg_path,
+        &store,
+        b"",
+        &env,
+    )
+    .await;
+    res.unwrap();
+
+    assert_eq!(std::fs::read(&flow_out).unwrap(), b"<svg/>");
+    let flow_meta: Value = serde_json::from_str(&out_flow).unwrap();
+    assert_eq!(flow_meta["path"], flow_out_str);
+    assert_eq!(flow_meta["format"], "svg");
+    assert_eq!(flow_meta["etag"], "\"flow-etag-7\"");
+    assert_eq!(flow_meta["cached"], true);
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(
+        reqs[0].target,
+        "/api/v1/diagrams/42/export/png?transparent=true&bg=%23ffffff&encoding=base64"
+    );
+    assert_eq!(
+        reqs[1].target,
+        "/api/v1/flows/pipelines/7/export/svg?transparent=false&bg=%23102030&encoding=base64"
+    );
+}
