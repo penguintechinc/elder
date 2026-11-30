@@ -137,7 +137,7 @@ def _load_stage(db, flow_id: str, stage_id: str, tenant_id: int):
     """
     flow = (
         db(
-            (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+            (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
             & (db.iceflows.tenant_id == tenant_id)
         )
         .select()

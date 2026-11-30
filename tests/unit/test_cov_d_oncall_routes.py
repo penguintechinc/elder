@@ -897,15 +897,16 @@ async def test_shift_history_unknown_rotation_is_404(oc: dict[str, Any]) -> None
         "start_date=2000-01-01T00:00:00%2B00:00",
         "end_date=2999-01-01T00:00:00%2B00:00",
         "start_date=garbage&end_date=garbage",
-        "identity_id=1",
+        "identity_id=__member__",
     ],
 )
 async def test_shift_history_lists_shifts(oc: dict[str, Any], qs: str) -> None:
     """History should list shifts and honour the date and identity filters."""
     rid = await _rotation(oc)
     await _shift(oc, rid, oc["member"])
+    resolved_qs = qs.replace("__member__", str(oc["member"]))
     status, data = await call(
-        oc["app"], "get", f"{BASE}/rotations/{rid}/history?{qs}", oc["r"]
+        oc["app"], "get", f"{BASE}/rotations/{rid}/history?{resolved_qs}", oc["r"]
     )
     assert status == 200 and data["total"] == 1
 
