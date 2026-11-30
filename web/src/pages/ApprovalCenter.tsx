@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import api from '@/lib/api'
+import { formatValidDateTime } from '@/lib/dateHelpers'
 
 interface PendingApproval {
   execution_id: string
@@ -182,7 +183,7 @@ export default function ApprovalCenter() {
               </div>
             )}
 
-            {!pendingLoading && pendingApprovals.length === 0 && (
+            {!pendingLoading && !pendingError && pendingApprovals.length === 0 && (
               <div className="text-center py-16 bg-slate-800 rounded-lg border border-slate-700">
                 <h3 className="text-xl font-semibold text-amber-400 mb-2">
                   No Pending Approvals
@@ -231,13 +232,13 @@ export default function ApprovalCenter() {
                             </Link>
                           </div>
                           <p className="text-slate-400 text-sm mb-3">
-                            Execution ID: {approval.execution_id.slice(0, 8)}
+                            Execution ID: {approval.execution_id?.slice(0, 8) || '—'}
                             {approval.requested_by ? ` • Requested by ${approval.requested_by}` : ''}
                           </p>
                           <div className="flex flex-wrap items-center gap-6 text-sm">
-                            {timestamp && (
+                            {formatValidDateTime(timestamp) && (
                               <span className="text-slate-400">
-                                Requested: {new Date(timestamp).toLocaleString()}
+                                Requested: {formatValidDateTime(timestamp)}
                               </span>
                             )}
                             {approval.required_approvals !== undefined && (
@@ -319,7 +320,7 @@ export default function ApprovalCenter() {
               </div>
             )}
 
-            {!historyLoading && historyItems.length === 0 && (
+            {!historyLoading && !historyError && historyItems.length === 0 && (
               <div className="text-center py-16 bg-slate-800 rounded-lg border border-slate-700">
                 <h3 className="text-xl font-semibold text-amber-400 mb-2">
                   No Approval History Yet
@@ -382,14 +383,14 @@ export default function ApprovalCenter() {
                             to={`/streams/executions/${item.execution_id}`}
                             className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline font-mono"
                           >
-                            {item.execution_id.slice(0, 8)}
+                            {item.execution_id?.slice(0, 8) || '—'}
                             <ExternalLink className="w-3 h-3" />
                           </Link>
                           {item.approver_identity_id !== null && (
                             <span>Approver ID: {item.approver_identity_id}</span>
                           )}
-                          {item.decided_at && (
-                            <span>{new Date(item.decided_at).toLocaleString()}</span>
+                          {formatValidDateTime(item.decided_at) && (
+                            <span>{formatValidDateTime(item.decided_at)}</span>
                           )}
                         </div>
 

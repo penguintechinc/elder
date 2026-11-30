@@ -29,7 +29,7 @@ export default function RelationshipGraph() {
     enabled: isValidId,
   })
 
-  const { data: graphData, isLoading } = useQuery({
+  const { data: graphData, isLoading, isError } = useQuery({
     queryKey: ['organization-graph', id, depth],
     queryFn: () => api.getOrganizationGraph(orgId, depth),
     enabled: isValidId,
@@ -115,7 +115,7 @@ export default function RelationshipGraph() {
             <div>
               <h2 className="text-xl font-semibold text-white">Full Relationship Graph</h2>
               <p className="text-sm text-slate-400 mt-1">
-                {graphData?.nodes?.length || 0} nodes, {graphData?.edges?.length || 0} connections
+                {graphData?.nodes?.length ?? 0} nodes, {graphData?.edges?.length ?? 0} connections
               </p>
             </div>
           </div>
@@ -125,7 +125,14 @@ export default function RelationshipGraph() {
             <div className="flex items-center justify-center h-[calc(100vh-300px)]">
               <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
             </div>
-          ) : !graphData || graphData.nodes.length === 0 ? (
+          ) : isError ? (
+            <div className="flex items-center justify-center h-[calc(100vh-300px)] bg-slate-800/50 rounded-lg border border-slate-700">
+              <div className="text-center text-slate-400">
+                <p className="text-lg font-medium">Unable to load relationship graph right now</p>
+                <p className="text-sm mt-2">Please try again later</p>
+              </div>
+            </div>
+          ) : !(graphData?.nodes?.length) ? (
             <div className="flex items-center justify-center h-[calc(100vh-300px)] bg-slate-50 rounded-lg border-2 border-dashed border-slate-300">
               <div className="text-center text-slate-500">
                 <p className="text-lg font-medium">No relationships to display</p>
@@ -142,8 +149,8 @@ export default function RelationshipGraph() {
             </div>
           ) : (
             <NetworkGraph
-              nodes={graphData.nodes}
-              edges={graphData.edges}
+              nodes={graphData?.nodes ?? []}
+              edges={graphData?.edges ?? []}
               height="calc(100vh - 300px)"
               onNodeClick={handleNodeClick}
             />

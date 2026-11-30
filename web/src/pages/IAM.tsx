@@ -192,8 +192,10 @@ function PendingApprovalsTab() {
                         {request.status === "denied" && (
                           <X className="w-3 h-3" />
                         )}
-                        {request.status.charAt(0).toUpperCase() +
-                          request.status.slice(1)}
+                        {request.status
+                          ? request.status.charAt(0).toUpperCase() +
+                            request.status.slice(1)
+                          : "Unknown"}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-4 text-sm text-slate-400">

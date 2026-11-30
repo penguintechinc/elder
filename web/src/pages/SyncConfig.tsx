@@ -32,6 +32,7 @@ import api, {
   type CreateSyncConfigPayload,
   type UpdateSyncConfigPayload,
 } from "../lib/api";
+import { formatSafeDateTime, formatValidDateTime } from "../lib/dateHelpers";
 import Button from "../components/Button";
 import Card, { CardHeader, CardContent } from "../components/Card";
 
@@ -287,20 +288,32 @@ export default function SyncConfig({
 
   const selectedId = selectedConfig?.id ?? null;
 
-  const { data: mappingsData, isLoading: mappingsLoading } = useQuery({
+  const {
+    data: mappingsData,
+    isLoading: mappingsLoading,
+    isError: mappingsError,
+  } = useQuery({
     queryKey: ["sync-mappings", selectedId],
     queryFn: () => api.getSyncMappings({ config_id: selectedId ?? undefined }),
     enabled: selectedId !== null && detailsTab === "mappings",
   });
 
-  const { data: historyData, isLoading: historyLoading } = useQuery({
+  const {
+    data: historyData,
+    isLoading: historyLoading,
+    isError: historyError,
+  } = useQuery({
     queryKey: ["sync-history", selectedId],
     queryFn: () =>
       api.getSyncHistory({ config_id: selectedId ?? undefined, per_page: 50 }),
     enabled: selectedId !== null && detailsTab === "history",
   });
 
-  const { data: conflictsData, isLoading: conflictsLoading } = useQuery({
+  const {
+    data: conflictsData,
+    isLoading: conflictsLoading,
+    isError: conflictsError,
+  } = useQuery({
     queryKey: ["sync-conflicts", selectedId],
     queryFn: () =>
       api.getSyncConflicts({
@@ -890,9 +903,9 @@ export default function SyncConfig({
               Integrations
             </p>
             <p className="mt-2 text-2xl font-bold text-white">
-              {statusData?.configs.enabled ?? 0}{" "}
+              {statusData?.configs?.enabled ?? 0}{" "}
               <span className="text-sm font-normal text-slate-400">
-                / {statusData?.configs.total ?? configs.length} enabled
+                / {statusData?.configs?.total ?? configs.length} enabled
               </span>
             </p>
           </CardContent>
@@ -904,7 +917,7 @@ export default function SyncConfig({
               Synced Mappings
             </p>
             <p className="mt-2 text-2xl font-bold text-white">
-              {statusData?.mappings.total ?? 0}
+              {statusData?.mappings?.total ?? 0}
             </p>
           </CardContent>
         </Card>
@@ -915,15 +928,15 @@ export default function SyncConfig({
               Sync Runs (24h)
             </p>
             <p className="mt-2 text-2xl font-bold text-white">
-              {statusData?.recent_activity.syncs_24h ?? 0}{" "}
+              {statusData?.recent_activity?.syncs_24h ?? 0}{" "}
               <span
                 className={`text-sm font-normal ${
-                  (statusData?.recent_activity.failures_24h ?? 0) > 0
+                  (statusData?.recent_activity?.failures_24h ?? 0) > 0
                     ? "text-red-400"
                     : "text-emerald-400"
                 }`}
               >
-                ({statusData?.recent_activity.failures_24h ?? 0} failed)
+                ({statusData?.recent_activity?.failures_24h ?? 0} failed)
               </span>
             </p>
           </CardContent>
@@ -936,12 +949,12 @@ export default function SyncConfig({
             </p>
             <p
               className={`mt-2 text-2xl font-bold ${
-                (statusData?.conflicts.unresolved ?? 0) > 0
+                (statusData?.conflicts?.unresolved ?? 0) > 0
                   ? "text-amber-400"
                   : "text-white"
               }`}
             >
-              {statusData?.conflicts.unresolved ?? 0}
+              {statusData?.conflicts?.unresolved ?? 0}
             </p>
           </CardContent>
         </Card>
@@ -1077,8 +1090,8 @@ export default function SyncConfig({
                       )}
                       <span>
                         Interval: {cfg.sync_interval}s
-                        {cfg.last_sync_at
-                          ? ` · Last sync ${new Date(cfg.last_sync_at).toLocaleString()}`
+                        {formatValidDateTime(cfg.last_sync_at)
+                          ? ` · Last sync ${formatValidDateTime(cfg.last_sync_at)}`
                           : " · Never synced"}
                       </span>
                     </div>
@@ -2327,7 +2340,11 @@ export default function SyncConfig({
                     <p className="text-sm text-slate-400">
                       Loading mappings...
                     </p>
-                  ) : (mappingsData?.mappings.length ?? 0) === 0 ? (
+                  ) : mappingsError ? (
+                    <p className="text-sm text-slate-400">
+                      Unable to load mappings right now.
+                    </p>
+                  ) : (mappingsData?.mappings?.length ?? 0) === 0 ? (
                     <p className="text-sm text-slate-400">
                       No resource mappings recorded yet. Trigger a sync to
                       create links.
@@ -2345,7 +2362,7 @@ export default function SyncConfig({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800">
-                          {mappingsData?.mappings.map((m) => (
+                          {mappingsData?.mappings?.map((m) => (
                             <tr key={m.id}>
                               <td className="py-2 pr-4 font-medium text-white">
                                 {m.elder_type}
@@ -2358,9 +2375,7 @@ export default function SyncConfig({
                                 {m.sync_method || "—"}
                               </td>
                               <td className="py-2">
-                                {m.last_synced_at
-                                  ? new Date(m.last_synced_at).toLocaleString()
-                                  : "—"}
+                                {formatSafeDateTime(m.last_synced_at)}
                               </td>
                             </tr>
                           ))}
@@ -2377,7 +2392,11 @@ export default function SyncConfig({
                     <p className="text-sm text-slate-400">
                       Loading sync history...
                     </p>
-                  ) : (historyData?.history.length ?? 0) === 0 ? (
+                  ) : historyError ? (
+                    <p className="text-sm text-slate-400">
+                      Unable to load sync history right now.
+                    </p>
+                  ) : (historyData?.history?.length ?? 0) === 0 ? (
                     <p className="text-sm text-slate-400">
                       No sync history recorded for this integration yet.
                     </p>
@@ -2394,7 +2413,7 @@ export default function SyncConfig({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800">
-                          {historyData?.history.map((h) => (
+                          {historyData?.history?.map((h) => (
                             <tr key={h.id}>
                               <td className="py-2 pr-4 font-medium text-white">
                                 {h.sync_type}
@@ -2414,7 +2433,7 @@ export default function SyncConfig({
                                 {h.items_synced} / {h.items_failed}
                               </td>
                               <td className="py-2 pr-4">
-                                {new Date(h.started_at).toLocaleString()}
+                                {formatSafeDateTime(h.started_at)}
                               </td>
                               <td className="py-2 text-red-300">
                                 {h.error_message || "—"}
@@ -2434,13 +2453,17 @@ export default function SyncConfig({
                     <p className="text-sm text-slate-400">
                       Loading conflicts...
                     </p>
-                  ) : (conflictsData?.conflicts.length ?? 0) === 0 ? (
+                  ) : conflictsError ? (
+                    <p className="text-sm text-slate-400">
+                      Unable to load sync conflicts right now.
+                    </p>
+                  ) : (conflictsData?.conflicts?.length ?? 0) === 0 ? (
                     <p className="text-sm text-slate-400">
                       No unresolved sync conflicts.
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {conflictsData?.conflicts.map((c) => (
+                      {conflictsData?.conflicts?.map((c) => (
                         <div
                           key={c.id}
                           className="rounded-lg border border-amber-700/50 bg-slate-950 p-4 space-y-3"

@@ -160,7 +160,7 @@ export default function StreamsList() {
           </div>
         )}
 
-        {!isLoading && streams.length === 0 && (
+        {!isLoading && !error && streams.length === 0 && (
           <div className="text-center py-16 bg-slate-800 rounded-lg border border-slate-700">
             <h3 className="text-xl font-semibold text-amber-400 mb-2">No playbooks yet</h3>
             <p className="text-slate-400 mb-6">Create your first automation workflow to get started</p>

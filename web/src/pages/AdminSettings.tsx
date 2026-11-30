@@ -82,7 +82,11 @@ export default function AdminSettings() {
     useState(false);
   const queryClient = useQueryClient();
 
-  const { data: health } = useQuery({
+  const {
+    data: health,
+    isLoading: healthLoading,
+    isError: healthError,
+  } = useQuery({
     queryKey: ["health"],
     queryFn: () => api.health(),
     refetchInterval: 30000,
@@ -228,6 +232,7 @@ export default function AdminSettings() {
   const {
     data: logs,
     isLoading: logsLoading,
+    isError: logsError,
     refetch: refetchLogs,
   } = useQuery({
     queryKey: ["admin-logs"],
@@ -238,6 +243,7 @@ export default function AdminSettings() {
   const {
     data: searchResults,
     isLoading: searchLoading,
+    isError: searchError,
     refetch: refetchSearch,
   } = useQuery({
     queryKey: ["admin-logs-search", logSearch],
@@ -261,6 +267,7 @@ export default function AdminSettings() {
 
   const displayedLogs = isSearching ? searchResults : logs;
   const isLoadingLogs = isSearching ? searchLoading : logsLoading;
+  const isLogsError = isSearching ? searchError : logsError;
 
   return (
     <div className="p-6">
@@ -282,7 +289,16 @@ export default function AdminSettings() {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-slate-300">API Status</span>
-                {health?.status === "healthy" ? (
+                {healthLoading ? (
+                  <span className="flex items-center gap-2 text-slate-400">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    Checking...
+                  </span>
+                ) : healthError ? (
+                  <span className="flex items-center gap-2 text-slate-400">
+                    Unavailable
+                  </span>
+                ) : health?.status === "healthy" ? (
                   <span className="flex items-center gap-2 text-green-400">
                     <CheckCircle className="w-4 h-4" />
                     Healthy
@@ -732,13 +748,17 @@ export default function AdminSettings() {
                   <div className="text-slate-400 text-center py-4">
                     Loading logs...
                   </div>
+                ) : isLogsError ? (
+                  <div className="text-slate-400 text-center py-4">
+                    Unable to load logs right now
+                  </div>
                 ) : displayedLogs?.lines?.length ? (
                   <pre className="text-slate-300 whitespace-pre-wrap break-all">
                     {displayedLogs.lines.join("\n")}
                   </pre>
                 ) : (
                   <div className="text-slate-500 text-center py-4">
-                    {isSearching ? "No matches found" : "No logs available"}
+                    {isSearching ? "No matches found" : "No logs recorded yet"}
                   </div>
                 )}
               </div>
