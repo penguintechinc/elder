@@ -172,7 +172,7 @@ async def submit_decisions(review_id):
             review_id=review_id,
             membership_id=membership_id,
             decision=decision,
-            reviewed_by=g.user.id,
+            reviewed_by=g.current_user.id,
             justification=justification,
             new_expiration=new_expiration,
         )
@@ -204,7 +204,9 @@ def complete_review(review_id):
     try:
         service = get_service()
 
-        review = service.complete_review(review_id=review_id, completed_by=g.user.id)
+        review = service.complete_review(
+            review_id=review_id, completed_by=g.current_user.id
+        )
 
         return jsonify(review), 200
 
@@ -234,7 +236,7 @@ def get_my_reviews():
         status = request.args.get("status")
 
         reviews = service.get_reviews_for_owner(
-            owner_identity_id=g.user.id, status=status
+            owner_identity_id=g.current_user.id, status=status
         )
 
         return jsonify({"reviews": reviews}), 200
