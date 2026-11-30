@@ -515,10 +515,6 @@ async def test_real_override_resolves_identity(world) -> None:  # noqa: F811
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: participants filter uses `is True`, producing a bare bool query",
-)
 async def test_real_weekly_rotation_resolves_participant(world) -> None:  # noqa: F811
     """A real weekly rotation should resolve its enrolled participant."""
     a = world["a"]

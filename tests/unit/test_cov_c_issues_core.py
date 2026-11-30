@@ -462,10 +462,6 @@ async def test_entity_link_create(ic):
     assert st == 201 and link["entity_id"] == ic.entity
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: GET /issues/<id>/labels selects db.issue_labels.ALL, which penguin-dal does not support (500)",
-)
 async def test_issue_labels_listing(ic):
     """Listing an issue's labels should return the assigned labels."""
     iss = await mk_issue(ic)

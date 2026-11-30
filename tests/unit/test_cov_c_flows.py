@@ -993,10 +993,6 @@ async def test_webhook_gitlab_and_form_bodies(fw):
     assert st == 401
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: `col == int(x) if x.isdigit() else False` yields `False & Query`, so non-numeric ids give 500 instead of 404",
-)
 @pytest.mark.parametrize("path", ["/zzz", "/promotions/nope", "/zzz/stages"])
 async def test_non_numeric_ids_are_404(fw, path):
     """A non-numeric pipeline or promotion id should be a clean 404."""

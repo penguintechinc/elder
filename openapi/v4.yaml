@@ -10987,8 +10987,7 @@ paths:
       summary: Return the effective license tier, domain-bypass state, limits, and features.
   /api/v1/logs:
     get:
-      description: "\nReturns:\n    200: List of log lines and total count\n    404: Log file not found\n\
-        \    500: Unable to read logs"
+      description: "\nReturns:\n    200: List of log lines and total count\n    500: Unable to read logs"
       operationId: get_get_logs
       parameters: []
       responses: {}
@@ -10996,8 +10995,7 @@ paths:
   /api/v1/logs/search:
     get:
       description: "\nQuery Parameters:\n    q: Search string (required)\n\nReturns:\n    200: List of\
-        \ matching log lines\n    400: Missing search query\n    404: Log file not found\n    500: Unable\
-        \ to search logs"
+        \ matching log lines\n    400: Missing search query\n    500: Unable to search logs"
       operationId: get_search_logs
       parameters: []
       responses: {}

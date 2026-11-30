@@ -186,35 +186,33 @@ class CostService:
         start_of_year = today.replace(month=1, day=1)
 
         # Total cost to date
-        total = self.db.cost_history.cost_amount.sum()
-        total_result = (
-            self.db(self.db.cost_history.resource_cost_id == resource_cost_id)
-            .select(total)
-            .first()
+        total_rows = self.db(
+            self.db.cost_history.resource_cost_id == resource_cost_id
+        ).select()
+        cost_to_date = sum(
+            (float(row.cost_amount or 0) for row in total_rows),
+            0.0,
         )
-        cost_to_date = total_result[total] or Decimal("0")
 
         # Year to date
-        ytd_result = (
-            self.db(
-                (self.db.cost_history.resource_cost_id == resource_cost_id)
-                & (self.db.cost_history.snapshot_date >= start_of_year)
-            )
-            .select(total)
-            .first()
+        ytd_rows = self.db(
+            (self.db.cost_history.resource_cost_id == resource_cost_id)
+            & (self.db.cost_history.snapshot_date >= start_of_year)
+        ).select()
+        cost_ytd = sum(
+            (float(row.cost_amount or 0) for row in ytd_rows),
+            0.0,
         )
-        cost_ytd = ytd_result[total] or Decimal("0")
 
         # Month to date
-        mtd_result = (
-            self.db(
-                (self.db.cost_history.resource_cost_id == resource_cost_id)
-                & (self.db.cost_history.snapshot_date >= start_of_month)
-            )
-            .select(total)
-            .first()
+        mtd_rows = self.db(
+            (self.db.cost_history.resource_cost_id == resource_cost_id)
+            & (self.db.cost_history.snapshot_date >= start_of_month)
+        ).select()
+        cost_mtd = sum(
+            (float(row.cost_amount or 0) for row in mtd_rows),
+            0.0,
         )
-        cost_mtd = mtd_result[total] or Decimal("0")
 
         self.db(self.db.resource_costs.id == resource_cost_id).update(
             cost_to_date=cost_to_date,

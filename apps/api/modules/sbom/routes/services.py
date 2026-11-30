@@ -497,7 +497,7 @@ async def list_service_endpoints():
         # Query services with non-empty paths
         query = (
             (db.services.id > 0)
-            & (db.services.paths is not None)
+            & (db.services.paths != None)  # noqa: E711
             & (db.services.paths != "")
         )
 

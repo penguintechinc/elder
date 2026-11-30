@@ -166,13 +166,16 @@ async def test_logs_get_and_search(app, async_client, world, tmp_path, monkeypat
 
 @pytest.mark.asyncio
 async def test_logs_missing_and_unreadable(app, async_client, world, monkeypatch):
-    """Missing log file gives 404 and read failures give 500."""
+    """Missing log file gives 200 empty payload and read failures give 500."""
     h = await _headers(app, world["root"])
     monkeypatch.setenv("LOG_FILE", "/nonexistent/covb.log")
     with patch("apps.api.api.v1.logs.FALLBACK_LOG_FILE", "/nonexistent/fallback.log"):
-        assert (await async_client.get("/api/v1/logs", headers=h)).status_code == 404
+        r_get = await async_client.get("/api/v1/logs", headers=h)
+        assert r_get.status_code == 200
+        assert (await r_get.get_json())["lines"] == []
         r = await async_client.get("/api/v1/logs/search?q=x", headers=h)
-        assert r.status_code == 404
+        assert r.status_code == 200
+        assert (await r.get_json())["matches"] == []
 
     with patch(
         "apps.api.api.v1.logs._get_log_file_path", return_value="/nonexistent/x"

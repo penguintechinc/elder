@@ -1083,10 +1083,9 @@ async def list_issue_labels_for_issue(id: int):
         if not issue:
             return None, "Issue not found", 404
 
-        rows = db(
-            (db.issue_label_assignments.issue_id == id)
-            & (db.issue_label_assignments.label_id == db.issue_labels.id)
-        ).select(db.issue_labels.ALL)
+        assignments = db(db.issue_label_assignments.issue_id == id).select()
+        label_ids = list({a.label_id for a in assignments if a.label_id is not None})
+        rows = db(db.issue_labels.id.belongs(label_ids)).select() if label_ids else []
 
         items = from_pydal_rows(rows, IssueLabelDTO)
         return items, None, None

@@ -308,7 +308,7 @@ async def get_pipeline(pipeline_id: str):
     def get():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -348,7 +348,7 @@ async def update_pipeline(pipeline_id: str):
     def update():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -433,7 +433,7 @@ async def delete_pipeline(pipeline_id: str):
     def delete():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -473,7 +473,7 @@ async def enable_pipeline(pipeline_id: str):
     def enable():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -516,7 +516,7 @@ async def disable_pipeline(pipeline_id: str):
     def disable():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -566,7 +566,7 @@ async def duplicate_pipeline(pipeline_id: str):
     def duplicate():
         original = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()

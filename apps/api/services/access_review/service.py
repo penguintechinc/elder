@@ -332,17 +332,21 @@ class AccessReviewService:
             query &= db.access_reviews.group_id == group_id
 
         if reviewer_id:
-            # Join with assignments
-            query &= db.access_review_assignments.review_id == db.access_reviews.id
-            query &= db.access_review_assignments.reviewer_identity_id == reviewer_id
+            assignments = db(
+                db.access_review_assignments.reviewer_identity_id == reviewer_id
+            ).select()
+            review_ids = list(
+                {a.review_id for a in assignments if a.review_id is not None}
+            )
+            if not review_ids:
+                return {"reviews": [], "total": 0, "limit": limit, "offset": offset}
+            query &= db.access_reviews.id.belongs(review_ids)
 
         total = db(query).count()
 
         reviews = db(query).select(
-            db.access_reviews.ALL,
             orderby=~db.access_reviews.created_at,
             limitby=(offset, offset + limit),
-            distinct=True,
         )
 
         result = []
@@ -667,16 +671,20 @@ class AccessReviewService:
         """
         db = self.db
 
-        query = db.access_review_assignments.reviewer_identity_id == owner_identity_id
-        query &= db.access_review_assignments.review_id == db.access_reviews.id
+        assignments = db(
+            db.access_review_assignments.reviewer_identity_id == owner_identity_id
+        ).select()
+        review_ids = list({a.review_id for a in assignments if a.review_id is not None})
+        if not review_ids:
+            return []
+
+        query = db.access_reviews.id.belongs(review_ids)
 
         if status:
             query &= db.access_reviews.status == status
 
         reviews = db(query).select(
-            db.access_reviews.ALL,
             orderby=~db.access_reviews.created_at,
-            distinct=True,
         )
 
         result = []

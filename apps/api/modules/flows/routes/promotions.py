@@ -96,7 +96,7 @@ async def list_promotions():
 
     # Extract pagination and filters BEFORE threadpool
     page = max(1, int(request.args.get("page", 1)))
-    per_page = min(100, int(request.args.get("per_page", 20)))
+    per_page = max(1, min(100, int(request.args.get("per_page", 20))))
     offset = (page - 1) * per_page
     status = request.args.get("status")
     flow_id = request.args.get("flow_id")
@@ -143,17 +143,16 @@ async def get_promotion(promotion_id: str):
     if not tenant_id:
         return ApiResponse.error("Tenant not found", 403)
 
+    if not promotion_id.isdigit():
+        return ApiResponse.not_found("Promotion not found")
+
     # Capture db in request context BEFORE threadpool
     db = current_app.db
 
     def get():
         promotion = (
             db(
-                (
-                    db.iceflows_promotions.id == int(promotion_id)
-                    if promotion_id.isdigit()
-                    else False
-                )
+                (db.iceflows_promotions.id == int(promotion_id))
                 & (db.iceflows_promotions.tenant_id == tenant_id)
             )
             .select()
