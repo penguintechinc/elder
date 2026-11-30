@@ -1459,6 +1459,19 @@
   },
   {
     "service": "diagrams",
+    "operation": "export_json",
+    "method": "GET",
+    "path": "/api/v1/diagrams/{diagram_id}/export/json",
+    "path_params": [
+      "diagram_id"
+    ],
+    "wildcard_path_params": [],
+    "summary": "Export diagram as JSON (latest version).",
+    "has_body": false,
+    "destructive": false
+  },
+  {
+    "service": "diagrams",
     "operation": "export_raster",
     "method": "GET",
     "path": "/api/v1/diagrams/{diagram_id}/export/{fmt}",
@@ -1467,7 +1480,20 @@
       "fmt"
     ],
     "wildcard_path_params": [],
-    "summary": "Export diagram as raster format (PNG, PDF).",
+    "summary": "Export diagram in requested format (svg, png, jpg, json).",
+    "has_body": false,
+    "destructive": false
+  },
+  {
+    "service": "diagrams",
+    "operation": "export_svg",
+    "method": "GET",
+    "path": "/api/v1/diagrams/{diagram_id}/export/svg",
+    "path_params": [
+      "diagram_id"
+    ],
+    "wildcard_path_params": [],
+    "summary": "Export diagram as SVG (latest version).",
     "has_body": false,
     "destructive": false
   },
@@ -2278,6 +2304,20 @@
     "summary": "Trigger CI/CD execution for a promotion (enqueues a flows-invoker job).",
     "has_body": true,
     "destructive": true
+  },
+  {
+    "service": "flows",
+    "operation": "export_pipeline",
+    "method": "GET",
+    "path": "/api/v1/flows/pipelines/{pipeline_id}/export/{fmt}",
+    "path_params": [
+      "pipeline_id",
+      "fmt"
+    ],
+    "wildcard_path_params": [],
+    "summary": "Export a pipeline (flow) as SVG, PNG, JPG, or JSON.",
+    "has_body": false,
+    "destructive": false
   },
   {
     "service": "flows",
