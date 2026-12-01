@@ -787,33 +787,50 @@ class TestDiagramExport:
 
     @pytest.mark.asyncio
     async def test_export_png_returns_501_when_disabled(self, app):
-        """Test PNG export returns 501 when raster export flag is disabled."""
+        """Test PNG export returns 501 when raster kill-switch flag is enabled."""
+        from unittest.mock import patch
+
         client = app.test_client()
         token = self._token(
             app, self.fixtures["tenant_id"], self.fixtures["identity_id"]
         )
 
-        response = await client.get(
-            f"/api/v1/diagrams/{self.fixtures['diagram_id']}/export/png",
-            headers={"Authorization": f"Bearer {token}"},
-        )
+        with patch(
+            "apps.api.modules.diagrams.routes.export.flag_enabled",
+            return_value=True,
+        ):
+            response = await client.get(
+                f"/api/v1/diagrams/{self.fixtures['diagram_id']}/export/png",
+                headers={"Authorization": f"Bearer {token}"},
+            )
 
         assert response.status_code == 501
 
     @pytest.mark.asyncio
     async def test_export_pdf_returns_501_when_disabled(self, app):
-        """Test PDF export returns 501 when raster export flag is disabled."""
+        """Test JPG export returns 501 when kill-switch enabled, and PDF returns 400."""
+        from unittest.mock import patch
+
         client = app.test_client()
         token = self._token(
             app, self.fixtures["tenant_id"], self.fixtures["identity_id"]
         )
 
-        response = await client.get(
+        with patch(
+            "apps.api.modules.diagrams.routes.export.flag_enabled",
+            return_value=True,
+        ):
+            response = await client.get(
+                f"/api/v1/diagrams/{self.fixtures['diagram_id']}/export/jpg",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert response.status_code == 501
+
+        pdf_response = await client.get(
             f"/api/v1/diagrams/{self.fixtures['diagram_id']}/export/pdf",
             headers={"Authorization": f"Bearer {token}"},
         )
-
-        assert response.status_code == 501
+        assert pdf_response.status_code == 400
 
     @pytest.mark.asyncio
     async def test_export_invalid_format_returns_400(self, app):

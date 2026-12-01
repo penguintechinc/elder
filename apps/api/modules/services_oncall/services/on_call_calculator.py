@@ -173,7 +173,7 @@ class OnCallCalculator:
         def get_participants():
             participants = db(
                 (db.on_call_rotation_participants.rotation_id == rotation.id)
-                & (db.on_call_rotation_participants.is_active is True)
+                & (db.on_call_rotation_participants.is_active == True)  # noqa: E712
             ).select(orderby=db.on_call_rotation_participants.order_index)
             return list(participants)
 
@@ -245,7 +245,7 @@ class OnCallCalculator:
         def get_participants():
             participants = db(
                 (db.on_call_rotation_participants.rotation_id == rotation.id)
-                & (db.on_call_rotation_participants.is_active is True)
+                & (db.on_call_rotation_participants.is_active == True)  # noqa: E712
             ).select(orderby=db.on_call_rotation_participants.order_index)
             return list(participants)
 
@@ -375,7 +375,9 @@ class OnCallCalculator:
                                     == rotation.id
                                 )
                                 & (db.on_call_rotation_participants.identity_id == pid)
-                                & (db.on_call_rotation_participants.is_active is True)
+                                & (
+                                    db.on_call_rotation_participants.is_active == True  # noqa: E712
+                                )
                             ]
                             if participant:
                                 return participant

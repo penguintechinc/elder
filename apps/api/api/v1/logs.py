@@ -35,12 +35,21 @@ def get_logs():
 
     Returns:
         200: List of log lines and total count
-        404: Log file not found
         500: Unable to read logs
     """
     log_file = _get_log_file_path()
     if not log_file:
-        return ApiResponse.error("Log file not found", 404)
+        return (
+            jsonify(
+                {
+                    "lines": [],
+                    "total": 0,
+                    "file": None,
+                    "message": "No logs recorded yet",
+                }
+            ),
+            200,
+        )
 
     try:
         with open(log_file) as f:
@@ -78,7 +87,6 @@ def search_logs():
     Returns:
         200: List of matching log lines
         400: Missing search query
-        404: Log file not found
         500: Unable to search logs
     """
     query = request.args.get("q", "").strip()
@@ -87,7 +95,17 @@ def search_logs():
 
     log_file = _get_log_file_path()
     if not log_file:
-        return ApiResponse.error("Log file not found", 404)
+        return (
+            jsonify(
+                {
+                    "matches": [],
+                    "total": 0,
+                    "query": query,
+                    "message": "No logs recorded yet",
+                }
+            ),
+            200,
+        )
 
     try:
         with open(log_file) as f:

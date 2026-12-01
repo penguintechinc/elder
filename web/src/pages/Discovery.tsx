@@ -17,6 +17,7 @@ import {
 import toast from "react-hot-toast";
 import type { Organization } from "@/types";
 import api, { type DiscoveryJobItem } from "@/lib/api";
+import { formatSafeDateTime, parseValidDate } from "@/lib/dateHelpers";
 import Button from "@/components/Button";
 import Card, { CardContent } from "@/components/Card";
 import ModalFormBuilder from "@/components/ModalFormBuilder";
@@ -97,7 +98,11 @@ export default function Discovery() {
     queryFn: () => api.getDiscoveryJobs(),
   });
 
-  const { data: history } = useQuery({
+  const {
+    data: history,
+    isLoading: historyLoading,
+    isError: historyError,
+  } = useQuery({
     queryKey: ["discoveryHistory", selectedJobId],
     queryFn: () => api.getDiscoveryJobHistory(selectedJobId!),
     enabled: !!selectedJobId,
@@ -523,17 +528,43 @@ export default function Discovery() {
                 </p>
               </CardContent>
             </Card>
+          ) : historyLoading ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                <p className="text-slate-400">Loading discovery run history...</p>
+              </CardContent>
+            </Card>
+          ) : historyError ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <p className="text-slate-400">
+                  Unable to load discovery run history right now
+                </p>
+              </CardContent>
+            </Card>
           ) : (
             <div className="space-y-4">
-              {history?.runs?.length === 0 ? (
+              {!(history?.runs?.length) ? (
                 <Card>
                   <CardContent className="text-center py-12">
                     <Clock className="w-8 h-8 text-slate-600 mx-auto mb-3" />
-                    <p className="text-slate-400">No runs yet</p>
+                    <p className="text-slate-400">No discovery runs yet</p>
                   </CardContent>
                 </Card>
               ) : (
-                history?.runs?.map((run: DiscoveryRun) => (
+                history.runs.map((run: DiscoveryRun) => {
+                  const startedDate = parseValidDate(run.started_at);
+                  const completedDate = parseValidDate(run.completed_at);
+                  const durationSec =
+                    startedDate && completedDate
+                      ? Math.round(
+                          (completedDate.getTime() - startedDate.getTime()) /
+                            1000,
+                        )
+                      : null;
+
+                  return (
                   <Card key={run.id}>
                     <CardContent>
                       <div className="flex items-start justify-between mb-3">
@@ -541,17 +572,11 @@ export default function Discovery() {
                           {getStatusIcon(run.status)}
                           <div>
                             <p className="text-white font-medium">
-                              {new Date(run.started_at).toLocaleString()}
+                              {formatSafeDateTime(run.started_at)}
                             </p>
-                            {run.completed_at && (
+                            {durationSec !== null && (
                               <p className="text-sm text-slate-400">
-                                Duration:{" "}
-                                {Math.round(
-                                  (new Date(run.completed_at).getTime() -
-                                    new Date(run.started_at).getTime()) /
-                                    1000,
-                                )}
-                                s
+                                Duration: {durationSec}s
                               </p>
                             )}
                           </div>
@@ -582,7 +607,8 @@ export default function Discovery() {
                       )}
                     </CardContent>
                   </Card>
-                ))
+                  );
+                })
               )}
             </div>
           )}

@@ -219,30 +219,35 @@ async def get_shift_history(rotation_id: int):
             query &= db.on_call_shifts.identity_id == identity_id
 
         total = db(query).count()
-        rows = db(query).select(
-            db.on_call_shifts.ALL,
-            db.identities.username,
-            join=db.identities.on(db.on_call_shifts.identity_id == db.identities.id),
-            orderby=~db.on_call_shifts.shift_start,
-            limitby=(pagination.offset, pagination.offset + pagination.per_page),
+        shifts = list(
+            db(query).select(
+                orderby=~db.on_call_shifts.shift_start,
+                limitby=(pagination.offset, pagination.offset + pagination.per_page),
+            )
         )
+        identity_ids = list(
+            {s.identity_id for s in shifts if s.identity_id is not None}
+        )
+        identity_map = {}
+        if identity_ids:
+            identities = db(db.identities.id.belongs(identity_ids)).select()
+            identity_map = {ident.id: ident for ident in identities}
 
-        return total, rows
+        return total, shifts, identity_map
 
-    total, rows = await run_in_threadpool(get_history)
+    total, shifts, identity_map = await run_in_threadpool(get_history)
 
     pages = pagination.calculate_pages(total)
     items = []
 
-    for row in rows:
-        shift = row.on_call_shifts
-        identity = row.identities
+    for shift in shifts:
+        identity = identity_map.get(shift.identity_id)
         items.append(
             {
                 "id": shift.id,
                 "rotation_id": shift.rotation_id,
                 "identity_id": shift.identity_id,
-                "identity_name": identity.username,
+                "identity_name": identity.username if identity else None,
                 "shift_start": shift.shift_start,
                 "shift_end": shift.shift_end,
                 "is_override": shift.is_override,

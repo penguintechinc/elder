@@ -77,7 +77,7 @@ export default function Diagram() {
   }), [selectedResourceTypes, selectedEntityTypes, organizationId, includeHierarchical, includeDependencies, limit])
 
   // Fetch map data
-  const { data: mapData, isLoading, refetch } = useQuery({
+  const { data: mapData, isLoading, isError, refetch } = useQuery({
     queryKey: ['map', queryParams],
     queryFn: () => api.getMap(queryParams),
   })
@@ -93,7 +93,7 @@ export default function Diagram() {
     if (!mapData) return { nodes: [], edges: [] }
 
     // Transform nodes - NetworkGraph expects id, label, type, metadata
-    const nodes = mapData.nodes.map((node: MapNode) => ({
+    const nodes = (mapData?.nodes ?? []).map((node: MapNode) => ({
       id: node.id, // Already in format "type:id"
       label: node.label,
       type: node.type,
@@ -107,7 +107,7 @@ export default function Diagram() {
     }))
 
     // Transform edges - NetworkGraph expects from, to, label
-    const edges = mapData.edges.map((edge: MapEdge) => ({
+    const edges = (mapData?.edges ?? []).map((edge: MapEdge) => ({
       from: edge.from,
       to: edge.to,
       label: edge.type,
@@ -325,7 +325,14 @@ export default function Diagram() {
             <div className="flex items-center justify-center h-[calc(100vh-400px)]">
               <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
             </div>
-          ) : !graphData || graphData.nodes.length === 0 ? (
+          ) : isError ? (
+            <div className="flex items-center justify-center h-[calc(100vh-400px)] bg-slate-800/50 rounded-lg border border-slate-700">
+              <div className="text-center text-slate-400">
+                <p className="text-lg font-medium">Unable to load resource map right now</p>
+                <p className="text-sm mt-2">Please try again later</p>
+              </div>
+            </div>
+          ) : !(graphData?.nodes?.length) ? (
             <div className="flex items-center justify-center h-[calc(100vh-400px)] bg-slate-800/50 rounded-lg border-2 border-dashed border-slate-600">
               <div className="text-center text-slate-400">
                 <Share2 className="w-16 h-16 mx-auto mb-4 opacity-50" />

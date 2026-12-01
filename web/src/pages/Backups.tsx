@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Play, Trash2, RotateCcw, Calendar, Cloud } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "@/lib/api";
+import { formatSafeDateTime } from "@/lib/dateHelpers";
 import Button from "@/components/Button";
 import Card, { CardHeader, CardContent } from "@/components/Card";
 import Input from "@/components/Input";
@@ -54,12 +55,20 @@ export default function Backups() {
   const highlightId = searchParams.get("highlight");
   const queryClient = useQueryClient();
 
-  const { data: jobs, isLoading: jobsLoading } = useQuery({
+  const {
+    data: jobs,
+    isLoading: jobsLoading,
+    isError: jobsError,
+  } = useQuery({
     queryKey: ["backupJobs"],
     queryFn: () => api.getBackupJobs(),
   });
 
-  const { data: backups } = useQuery({
+  const {
+    data: backups,
+    isLoading: backupsLoading,
+    isError: backupsError,
+  } = useQuery({
     queryKey: ["backups"],
     queryFn: () => api.getBackups(),
   });
@@ -142,9 +151,23 @@ export default function Backups() {
             <div className="flex justify-center py-12">
               <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
             </div>
+          ) : jobsError ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <p className="text-slate-400">
+                  Unable to load backup jobs right now
+                </p>
+              </CardContent>
+            </Card>
+          ) : !(jobs?.jobs?.length) ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <p className="text-slate-400">No backup jobs configured yet</p>
+              </CardContent>
+            </Card>
           ) : (
             <div className="space-y-4">
-              {jobs?.jobs?.map((job: BackupJob) => {
+              {jobs.jobs.map((job: BackupJob) => {
                 const isHighlighted = Boolean(
                   highlightId &&
                     (String(job.id) === highlightId ||
@@ -220,8 +243,27 @@ export default function Backups() {
           <h2 className="text-xl font-semibold text-white mb-4">
             Available Backups
           </h2>
+          {backupsLoading ? (
+            <div className="flex justify-center py-12">
+              <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : backupsError ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <p className="text-slate-400">
+                  Unable to load backups right now
+                </p>
+              </CardContent>
+            </Card>
+          ) : !(backups?.backups?.length) ? (
+            <Card>
+              <CardContent className="text-center py-12">
+                <p className="text-slate-400">No backups yet</p>
+              </CardContent>
+            </Card>
+          ) : (
           <div className="space-y-4">
-            {backups?.backups?.map((backup: Backup) => {
+            {backups.backups.map((backup: Backup) => {
               const isHighlighted = Boolean(
                 highlightId &&
                   (String(backup.id) === highlightId ||
@@ -243,14 +285,14 @@ export default function Backups() {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-white font-medium">
-                            {new Date(backup.created_at).toLocaleString()}
+                            {formatSafeDateTime(backup.created_at)}
                           </h3>
                           {backup.village_id && (
                             <VillageIdBadge villageId={backup.village_id} />
                           )}
                         </div>
                         <p className="text-sm text-slate-400">
-                          Size: {(backup.size_bytes / 1024 / 1024).toFixed(2)}{" "}
+                          Size: {((backup.size_bytes ?? 0) / 1024 / 1024).toFixed(2)}{" "}
                           MB
                         </p>
                         <span
@@ -301,6 +343,7 @@ export default function Backups() {
               );
             })}
           </div>
+          )}
         </div>
       </div>
 

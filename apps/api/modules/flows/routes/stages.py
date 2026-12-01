@@ -94,7 +94,7 @@ async def list_stages(flow_id: str):
     def list_():
         flow = (
             db(
-                (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+                (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -147,7 +147,7 @@ async def create_stage(flow_id: str):
     def create():
         flow = (
             db(
-                (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+                (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -219,7 +219,7 @@ async def get_stage(flow_id: str, stage_id: str):
     def get():
         flow = (
             db(
-                (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+                (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -278,7 +278,7 @@ async def update_stage(flow_id: str, stage_id: str):
     def update():
         flow = (
             db(
-                (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+                (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -352,7 +352,7 @@ async def delete_stage(flow_id: str, stage_id: str):
     def delete():
         flow = (
             db(
-                (db.iceflows.id == int(flow_id) if flow_id.isdigit() else False)
+                (db.iceflows.id == (int(flow_id) if flow_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()

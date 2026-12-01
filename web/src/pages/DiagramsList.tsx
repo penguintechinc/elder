@@ -158,7 +158,7 @@ export default function DiagramsList() {
         )}
 
         {/* Empty state */}
-        {!isLoading && diagrams.length === 0 && (
+        {!isLoading && !error && diagrams.length === 0 && (
           <div className="text-center py-16 bg-slate-800 rounded-lg border border-slate-700">
             <h3 className="text-xl font-semibold text-amber-400 mb-2">No diagrams yet</h3>
             <p className="text-slate-400 mb-6">Create your first diagram to get started</p>

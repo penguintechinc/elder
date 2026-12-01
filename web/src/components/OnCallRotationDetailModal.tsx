@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Edit, Trash2, X, Plus, CalendarClock } from 'lucide-react'
 import toast from 'react-hot-toast'
 import api from '@/lib/api'
+import { formatSafeDate, formatValidDate, formatValidDateTime } from '@/lib/dateHelpers'
 import { queryKeys } from '@/lib/queryKeys'
 import Button from '@/components/Button'
 import Card, { CardHeader, CardContent } from '@/components/Card'
@@ -21,18 +22,6 @@ const OVERRIDE_REASONS = [
   'Workload Balancing / Burnout Prevention',
   'Holiday Coverage',
 ] as const
-
-function formatValidDate(value?: string | null): string | null {
-  if (!value) return null
-  const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString()
-}
-
-function formatValidDateTime(value?: string | null): string | null {
-  if (!value) return null
-  const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleString()
-}
 
 interface OnCallRotation {
   id: number
@@ -111,17 +100,29 @@ export default function OnCallRotationDetailModal({
   const queryClient = useQueryClient()
 
   // Fetch rotation details, participants, history, escalations
-  const { data: participants } = useQuery({
+  const {
+    data: participants,
+    isLoading: participantsLoading,
+    isError: participantsError,
+  } = useQuery({
     queryKey: queryKeys.onCall.participants(rotation.id),
     queryFn: () => api.getOnCallParticipants(rotation.id) as Promise<ParticipantsResponse>,
   })
 
-  const { data: history } = useQuery({
+  const {
+    data: history,
+    isLoading: historyLoading,
+    isError: historyError,
+  } = useQuery({
     queryKey: queryKeys.onCall.history(rotation.id),
     queryFn: () => api.getOnCallHistory(rotation.id) as Promise<HistoryResponse>,
   })
 
-  const { data: escalationPolicies } = useQuery({
+  const {
+    data: escalationPolicies,
+    isLoading: escalationsLoading,
+    isError: escalationsError,
+  } = useQuery({
     queryKey: queryKeys.onCall.escalations(rotation.id),
     queryFn: () => api.getEscalationPolicies({ rotation_id: rotation.id }) as Promise<EscalationResponse>,
   })
@@ -219,13 +220,27 @@ export default function OnCallRotationDetailModal({
 
         <CardContent className="overflow-y-auto flex-1 space-y-4">
           {activeTab === 'details' && (
-            <DetailsTab rotation={rotation} currentOnCall={currentOnCall} participants={participants} />
+            <DetailsTab
+              rotation={rotation}
+              currentOnCall={currentOnCall}
+              participants={participants}
+              isLoadingParticipants={participantsLoading}
+              isParticipantsError={participantsError}
+            />
           )}
           {activeTab === 'schedule' && <ScheduleTab rotation={rotation} />}
-          {activeTab === 'history' && <HistoryTab history={history} />}
+          {activeTab === 'history' && (
+            <HistoryTab
+              history={history}
+              isLoading={historyLoading}
+              isError={historyError}
+            />
+          )}
           {activeTab === 'escalations' && (
             <EscalationsTab
               escalationPolicies={escalationPolicies}
+              isLoading={escalationsLoading}
+              isError={escalationsError}
               onDelete={(id) => deleteEscalationMutation.mutate(id)}
               isDeleting={deleteEscalationMutation.isPending}
             />
@@ -250,9 +265,17 @@ interface DetailsTabProps {
   rotation: OnCallRotation
   currentOnCall?: CurrentOnCall
   participants?: ParticipantsResponse
+  isLoadingParticipants?: boolean
+  isParticipantsError?: boolean
 }
 
-function DetailsTab({ rotation, currentOnCall, participants }: DetailsTabProps) {
+function DetailsTab({
+  rotation,
+  currentOnCall,
+  participants,
+  isLoadingParticipants,
+  isParticipantsError,
+}: DetailsTabProps) {
   return (
     <div className="space-y-6">
       {/* Current On-Call Card */}
@@ -312,7 +335,11 @@ function DetailsTab({ rotation, currentOnCall, participants }: DetailsTabProps) 
       {/* Participants */}
       <div className="border-t border-slate-700 pt-4">
         <h3 className="font-medium text-white mb-3">Participants</h3>
-        {participants?.items && participants.items.length > 0 ? (
+        {isLoadingParticipants ? (
+          <p className="text-sm text-slate-400">Loading participants...</p>
+        ) : isParticipantsError ? (
+          <p className="text-sm text-slate-400">Unable to load participants right now</p>
+        ) : participants?.items && participants.items.length > 0 ? (
           <div className="space-y-2">
             {participants.items.map((participant: Participant) => (
               <div key={participant.id} className="p-3 bg-slate-800/50 rounded border border-slate-700 flex items-center justify-between">
@@ -360,7 +387,11 @@ function ScheduleTab({ rotation }: ScheduleTabProps) {
   const [reasonSelect, setReasonSelect] = useState<string>(OVERRIDE_REASONS[0])
   const [customReason, setCustomReason] = useState('')
 
-  const { data: overridesData, isLoading: isLoadingOverrides } = useQuery({
+  const {
+    data: overridesData,
+    isLoading: isLoadingOverrides,
+    isError: isOverridesError,
+  } = useQuery({
     queryKey: ['on-call-overrides', rotation.id],
     queryFn: () => api.getOnCallOverrides(rotation.id),
   })
@@ -569,6 +600,8 @@ function ScheduleTab({ rotation }: ScheduleTabProps) {
 
         {isLoadingOverrides ? (
           <p className="text-xs text-slate-400">Loading overrides...</p>
+        ) : isOverridesError ? (
+          <p className="text-xs text-slate-400">Unable to load schedule overrides right now</p>
         ) : overrides.length === 0 ? (
           <p className="text-xs text-slate-400">No schedule overrides configured</p>
         ) : (
@@ -618,9 +651,19 @@ function ScheduleTab({ rotation }: ScheduleTabProps) {
 
 interface HistoryTabProps {
   history?: HistoryResponse
+  isLoading?: boolean
+  isError?: boolean
 }
 
-function HistoryTab({ history }: HistoryTabProps) {
+function HistoryTab({ history, isLoading, isError }: HistoryTabProps) {
+  if (isLoading) {
+    return <p className="text-sm text-slate-400">Loading shift history...</p>
+  }
+
+  if (isError) {
+    return <p className="text-sm text-slate-400">Unable to load shift history right now</p>
+  }
+
   if (!history?.items || history.items.length === 0) {
     return <p className="text-sm text-slate-400">No shift history yet</p>
   }
@@ -636,7 +679,7 @@ function HistoryTab({ history }: HistoryTabProps) {
             )}
           </div>
           <p className="text-xs text-slate-400">
-            {new Date(shift.shift_start).toLocaleDateString()} to {new Date(shift.shift_end).toLocaleDateString()}
+            {formatSafeDate(shift.shift_start)} to {formatSafeDate(shift.shift_end)}
           </p>
           {shift.alerts_received > 0 || shift.incidents_created > 0 ? (
             <p className="text-xs text-slate-500 mt-1">
@@ -651,11 +694,27 @@ function HistoryTab({ history }: HistoryTabProps) {
 
 interface EscalationsTabProps {
   escalationPolicies?: EscalationResponse
+  isLoading?: boolean
+  isError?: boolean
   onDelete: (id: number) => void
   isDeleting: boolean
 }
 
-function EscalationsTab({ escalationPolicies, onDelete, isDeleting }: EscalationsTabProps) {
+function EscalationsTab({
+  escalationPolicies,
+  isLoading,
+  isError,
+  onDelete,
+  isDeleting,
+}: EscalationsTabProps) {
+  if (isLoading) {
+    return <p className="text-sm text-slate-400">Loading escalation policies...</p>
+  }
+
+  if (isError) {
+    return <p className="text-sm text-slate-400">Unable to load escalation policies right now</p>
+  }
+
   if (!escalationPolicies?.items || escalationPolicies.items.length === 0) {
     return <p className="text-sm text-slate-400">No escalation policies configured</p>
   }

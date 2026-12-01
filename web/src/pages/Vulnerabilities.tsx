@@ -410,7 +410,7 @@ export default function Vulnerabilities() {
     }
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.vulnerabilities.list({
       search,
       severity: severityFilter,
@@ -587,7 +587,16 @@ export default function Vulnerabilities() {
         <div className="flex items-center justify-center py-12">
           <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
         </div>
-      ) : data?.items?.length === 0 ? (
+      ) : isError ? (
+        <Card>
+          <CardContent className="text-center py-12">
+            <AlertTriangle className="w-16 h-16 text-slate-600 mx-auto mb-4" />
+            <p className="text-slate-400">
+              Unable to load vulnerabilities right now
+            </p>
+          </CardContent>
+        </Card>
+      ) : !(data?.items?.length) ? (
         <Card>
           <CardContent className="text-center py-12">
             <AlertTriangle className="w-16 h-16 text-slate-600 mx-auto mb-4" />

@@ -31,6 +31,7 @@ jobs:
     # CiliumNetworkPolicy admits only that scale set; dal2-alpha-ci runners cannot reach it.
     runs-on: ${{ fromJSON((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || github.base_ref == 'main' || github.event_name == 'pull_request') && '"ubuntu-24.04"' || '{"group":"dal2alpha","labels":["dal2-alpha"]}') }}
     strategy:
+      fail-fast: false
       max-parallel: 3
       matrix:
         service:
@@ -147,6 +148,7 @@ jobs:
     # CiliumNetworkPolicy admits only that scale set; dal2-alpha-ci runners cannot reach it.
     runs-on: ${{ fromJSON((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || github.base_ref == 'main') && '"ubuntu-24.04"' || '{"group":"dal2alpha","labels":["dal2-alpha"]}') }}
     strategy:
+      fail-fast: false
       max-parallel: 3
       matrix:
         service: [hub-api, hub-webui, hub-mcp, svc-scanner, svc-integrations, svc-worker, svc-runworker, svc-flows-invoker]
@@ -286,6 +288,7 @@ jobs:
     runs-on: ubuntu-latest
     if: false
     strategy:
+      fail-fast: false
       max-parallel: 3
       matrix:
         service: [hub-api, hub-webui, hub-mcp, svc-scanner, svc-integrations, svc-worker, svc-runworker, svc-flows-invoker]

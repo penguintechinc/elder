@@ -163,3 +163,56 @@ async def list_flow_promotions(
         "per_page": per_page,
     }
     return await client.get("/api/v1/flows/promotions", params=params)
+
+
+_ALLOWED_EXPORT_FORMATS = ("png", "svg", "jpg")
+
+
+def _normalize_export_format(fmt: str) -> str:
+    """Validate and normalize an image export format name."""
+    normalized = fmt.strip().lower()
+    if normalized not in _ALLOWED_EXPORT_FORMATS:
+        raise ValueError(
+            f"Unsupported export format {fmt!r}; expected one of: {', '.join(_ALLOWED_EXPORT_FORMATS)}"
+        )
+    return normalized
+
+
+async def export_diagram_image(
+    client: ElderClient,
+    diagram_id: int,
+    fmt: str = "png",
+    transparent: bool = True,
+    bg: str = "#ffffff",
+) -> Any:
+    """Export a diagram as a base64-encoded PNG, SVG, or JPG image."""
+    normalized_fmt = _normalize_export_format(fmt)
+    params: dict[str, Any] = {
+        "transparent": str(transparent).lower(),
+        "bg": bg,
+        "encoding": "base64",
+    }
+    return await client.get(
+        f"/api/v1/diagrams/{diagram_id}/export/{normalized_fmt}",
+        params=params,
+    )
+
+
+async def export_flow_image(
+    client: ElderClient,
+    pipeline_id: int,
+    fmt: str = "png",
+    transparent: bool = True,
+    bg: str = "#ffffff",
+) -> Any:
+    """Export a flow pipeline as a base64-encoded PNG, SVG, or JPG image."""
+    normalized_fmt = _normalize_export_format(fmt)
+    params: dict[str, Any] = {
+        "transparent": str(transparent).lower(),
+        "bg": bg,
+        "encoding": "base64",
+    }
+    return await client.get(
+        f"/api/v1/flows/pipelines/{pipeline_id}/export/{normalized_fmt}",
+        params=params,
+    )

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronRight, Search } from "lucide-react";
 import api from "@/lib/api";
+import { formatSafeDateTime } from "@/lib/dateHelpers";
 
 type SourceFilter = "all" | "playbook" | "coderun" | "webhook";
 type ExecutionSource = "playbook" | "coderun" | "webhook";
@@ -198,8 +199,8 @@ export default function ExecutionsList() {
     return typeof count === "number" ? count : undefined;
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status.toLowerCase()) {
+  const getStatusColor = (status?: string) => {
+    switch ((status || "").toLowerCase()) {
       case "success":
       case "completed":
         return "bg-green-900 text-green-200";
@@ -309,7 +310,7 @@ export default function ExecutionsList() {
           </div>
         )}
 
-        {!isLoading && executions.length === 0 && (
+        {!isLoading && !error && executions.length === 0 && (
           <div className="text-center py-16 bg-slate-800 rounded-lg border border-slate-700">
             <h3 className="text-xl font-semibold text-amber-400 mb-2">
               No executions
@@ -375,8 +376,10 @@ export default function ExecutionsList() {
                         <span
                           className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(exec.status)}`}
                         >
-                          {exec.status.charAt(0).toUpperCase() +
-                            exec.status.slice(1)}
+                          {exec.status
+                            ? exec.status.charAt(0).toUpperCase() +
+                              exec.status.slice(1)
+                            : "Unknown"}
                         </span>
                         {source === "coderun" && runtime && (
                           <span
@@ -416,12 +419,9 @@ export default function ExecutionsList() {
 
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
                         <span className="font-mono" data-testid="execution-id">
-                          {exec.execution_id.slice(0, 8)}
+                          {exec.execution_id?.slice(0, 8) || "—"}
                         </span>
-                        <span>
-                          {new Date(exec.created_at).toLocaleDateString()}{" "}
-                          {new Date(exec.created_at).toLocaleTimeString()}
-                        </span>
+                        <span>{formatSafeDateTime(exec.created_at)}</span>
                         {exec.duration_ms !== undefined &&
                           exec.duration_ms !== null && (
                             <span>{exec.duration_ms} ms</span>

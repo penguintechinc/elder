@@ -126,7 +126,7 @@ export default function ProjectDetail() {
               <VillageIdBadge villageId={project.village_id} />
             )}
             <span className={`text-xs px-3 py-1.5 rounded ${getStatusColor(project.status)}`}>
-              {project.status.replace('_', ' ')}
+              {project.status?.replace('_', ' ') || 'unknown'}
             </span>
           </div>
         </div>
@@ -222,7 +222,7 @@ function IssuesList({ issues, getPriorityColor, issueStatusColor }: { issues: Is
                 )}
                 <div className="flex gap-2 flex-wrap">
                   <span className={`text-xs px-2 py-1 rounded ${issueStatusColor(issue.status)}`}>
-                    {issue.status.replace('_', ' ')}
+                    {issue.status?.replace('_', ' ') || 'unknown'}
                   </span>
                   <span className={`text-xs px-2 py-1 rounded ${getPriorityColor(issue.priority)}`}>
                     {issue.priority}

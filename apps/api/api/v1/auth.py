@@ -22,12 +22,14 @@ from apps.api.auth.portal_cookies import set_portal_auth_cookies
 from apps.api.auth.web_auth import COOKIE_NAME, clear_session_cookie, set_session_cookie
 from apps.api.models.dataclasses import IdentityDTO, from_pydal_row
 from apps.api.models.schemas import LoginRequest, RegisterRequest
+from apps.api.services.portal_auth import parse_tenant_settings
 from apps.api.services.webhooks.user_events import (
     UserCreatedEvent,
     schedule_user_created_webhooks,
 )
 from apps.api.utils.api_responses import ApiResponse
 from apps.api.utils.async_utils import run_in_threadpool
+from apps.api.utils.signup_policy import is_signup_email_allowed
 from apps.api.utils.village_id import mint_village_id
 
 logger = structlog.get_logger(__name__)
@@ -75,6 +77,38 @@ async def register():
                 }
             )
         return jsonify({"error": "Validation failed", "details": errors}), 422
+
+    default_tenant_for_policy = (
+        db(db.tenants.slug == "system").select(limitby=(0, 1)).first()
+        or db(db.tenants.slug == "default").select(limitby=(0, 1)).first()
+        or db(db.tenants.id > 0).select(limitby=(0, 1)).first()
+    )
+    default_tenant_settings = parse_tenant_settings(
+        getattr(default_tenant_for_policy, "settings", None)
+        if default_tenant_for_policy
+        else None
+    )
+    default_tenant_slug = (
+        getattr(default_tenant_for_policy, "slug", None)
+        if default_tenant_for_policy
+        else "default"
+    )
+
+    if not is_signup_email_allowed(
+        validated_data.email,
+        tenant_settings=default_tenant_settings,
+        tenant_slug=default_tenant_slug,
+    ):
+        return (
+            jsonify(
+                {
+                    "success": False,
+                    "error": "Signups are restricted to approved email domains",
+                    "errorCode": "SIGNUP_DOMAIN_NOT_ALLOWED",
+                }
+            ),
+            403,
+        )
 
     # Capture request context before entering threadpool
     ip_address = request.remote_addr
@@ -535,30 +569,9 @@ async def refresh_token_endpoint():
 @bp.route("/captcha-challenge", methods=["GET"])
 def captcha_challenge():
     """Generate ALTCHA proof-of-work challenge."""
-    import hashlib
-    import hmac
-    import secrets
+    from apps.api.utils.altcha import create_altcha_challenge
 
-    maxnumber = 10000
-    salt = secrets.token_hex(12)
-    number = secrets.randbelow(maxnumber + 1)
-    secret = os.environ.get("CAPTCHA_SECRET", "elder-captcha-default")
-    challenge = hashlib.sha256(f"{salt}{number}".encode()).hexdigest()
-
-    # ALTCHA verifies HMAC-SHA256(secret, challenge)
-    signature = hmac.new(
-        secret.encode(), challenge.encode(), hashlib.sha256
-    ).hexdigest()
-
-    return jsonify(
-        {
-            "algorithm": "SHA-256",
-            "challenge": challenge,
-            "maxnumber": maxnumber,
-            "salt": salt,
-            "signature": signature,
-        }
-    )
+    return jsonify(create_altcha_challenge())
 
 
 def _create_audit_log_sync(

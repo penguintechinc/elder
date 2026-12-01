@@ -193,3 +193,7 @@ bleach==6.4.0
 # directly, and gfm-like enables linkify which requires linkify-it-py.
 markdown-it-py==4.0.0
 linkify-it-py==2.0.3
+
+# Image / SVG Rendering & Rasterization (Diagram & Flow Export — pure wheels, no libcairo)
+resvg-py==0.5.0
+pillow==13.0.0

@@ -185,7 +185,7 @@ export default function ModuleToggles() {
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-400" />
           <p className="text-slate-400 mt-4">Loading modules...</p>
         </div>
-      ) : modules.length === 0 ? (
+      ) : modulesError ? null : modules.length === 0 ? (
         <Card>
           <CardContent>
             <p className="text-slate-400 text-center py-8">No modules available for this tenant</p>

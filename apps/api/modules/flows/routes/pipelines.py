@@ -2,14 +2,23 @@
 
 # flake8: noqa: E501
 
+import hashlib
+import json
 import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timezone
+from urllib.parse import urlparse
 
 from quart import Blueprint, current_app, jsonify, request
 
 from apps.api.auth.decorators import login_required, require_scope
+from apps.api.common.flags.posthog_client import flag_enabled
+from apps.api.modules.diagrams.routes.export import (
+    build_export_response,
+    parse_export_options,
+)
+from apps.api.services.render_cache import get_or_render, render_flow_svg
 from apps.api.utils.api_responses import ApiResponse
 from apps.api.utils.async_utils import run_in_threadpool
 from apps.api.utils.village_id import mint_village_id
@@ -210,13 +219,17 @@ async def create_pipeline():
     if not data.get("repository_url"):
         return ApiResponse.error("repository_url is required", 400)
 
-    # Auto-detect repository provider from URL
-    repo_url = data["repository_url"].lower()
+    # Auto-detect repository provider from URL hostname
     provider = data.get("repository_provider")
     if not provider:
-        if "github.com" in repo_url:
+        raw_repo_url = str(data["repository_url"]).strip()
+        if "://" not in raw_repo_url and "@" in raw_repo_url and ":" in raw_repo_url:
+            host = raw_repo_url.split("@", 1)[1].split(":", 1)[0].lower().rstrip(".")
+        else:
+            host = (urlparse(raw_repo_url).hostname or "").lower().rstrip(".")
+        if host == "github.com" or host.endswith(".github.com"):
             provider = "github"
-        elif "gitlab.com" in repo_url or "gitlab" in repo_url:
+        elif host == "gitlab.com" or host.endswith(".gitlab.com"):
             provider = "gitlab"
         else:
             provider = "github"
@@ -303,7 +316,7 @@ async def get_pipeline(pipeline_id: str):
     def get():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -343,7 +356,7 @@ async def update_pipeline(pipeline_id: str):
     def update():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -428,7 +441,7 @@ async def delete_pipeline(pipeline_id: str):
     def delete():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -468,7 +481,7 @@ async def enable_pipeline(pipeline_id: str):
     def enable():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -511,7 +524,7 @@ async def disable_pipeline(pipeline_id: str):
     def disable():
         pipeline = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -561,7 +574,7 @@ async def duplicate_pipeline(pipeline_id: str):
     def duplicate():
         original = (
             db(
-                (db.iceflows.id == int(pipeline_id) if pipeline_id.isdigit() else False)
+                (db.iceflows.id == (int(pipeline_id) if pipeline_id.isdigit() else -1))
                 & (db.iceflows.tenant_id == tenant_id)
             )
             .select()
@@ -700,3 +713,130 @@ async def duplicate_pipeline(pipeline_id: str):
         return ApiResponse.error("Not found", 404)
 
     return result
+
+
+@bp.route("/pipelines/<int:pipeline_id>/export/<fmt>", methods=["GET"])
+@login_required
+@require_scope("flows:read")
+async def export_pipeline(pipeline_id: int, fmt: str):
+    """Export a pipeline (flow) as SVG, PNG, JPG, or JSON.
+
+    Supports ``transparent``, ``bg``, ``encoding=base64``, and
+    ``ETag`` / ``If-None-Match`` -> ``304 Not Modified``.
+
+    Requires: flows:read scope + tenant ownership.
+    """
+    fmt_lower = fmt.lower()
+    if fmt_lower not in ("svg", "png", "jpg", "json"):
+        return ApiResponse.error(
+            f"Unknown export format: {fmt_lower}. Valid: svg, png, jpg, json", 400
+        )
+
+    opts, err = parse_export_options(fmt_lower)
+    if err is not None:
+        return err
+
+    if fmt_lower in ("png", "jpg"):
+        raster_disabled = flag_enabled(
+            "elder.disable-diagram-raster-export",
+            f"flow-{pipeline_id}",
+            default=False,
+        )
+        if raster_disabled:
+            return ApiResponse.error(f"Raster export ({fmt_lower}) is disabled", 501)
+
+    tenant_id = _get_tenant_id()
+    if not tenant_id:
+        return ApiResponse.error("Tenant not found", 403)
+
+    db = current_app.db
+
+    def fetch_and_render():
+        # Enforce tenant isolation BEFORE accessing S3 cache.
+        pipeline = (
+            db((db.iceflows.id == pipeline_id) & (db.iceflows.tenant_id == tenant_id))
+            .select()
+            .first()
+        )
+        if not pipeline:
+            return None, "not_found"
+
+        if fmt_lower == "json":
+            serialized = _serialize_pipeline(db, pipeline, include_stages=True)
+            json_bytes = json.dumps(serialized, indent=2).encode("utf-8")
+            etag = hashlib.sha256(json_bytes).hexdigest()
+            return (json_bytes, etag, False), "ok"
+
+        stages = db(db.iceflows_stages.flow_id == pipeline.id).select(
+            orderby=db.iceflows_stages.stage_order
+        )
+        children = {}
+        for stage in stages:
+            sid = stage.id
+            stage_children = {}
+            if hasattr(db, "iceflows_stage_tests"):
+                stage_children["tests"] = [
+                    t.as_dict()
+                    for t in db(db.iceflows_stage_tests.stage_id == sid).select(
+                        orderby=db.iceflows_stage_tests.execution_order
+                    )
+                ]
+            if hasattr(db, "iceflows_stage_calls"):
+                stage_children["calls"] = [
+                    c.as_dict()
+                    for c in db(db.iceflows_stage_calls.stage_id == sid).select(
+                        orderby=db.iceflows_stage_calls.execution_order
+                    )
+                ]
+            if hasattr(db, "iceflows_stage_approvers"):
+                stage_children["approvers"] = [
+                    a.as_dict()
+                    for a in db(db.iceflows_stage_approvers.stage_id == sid).select()
+                ]
+            if hasattr(db, "iceflows_stage_reviews"):
+                stage_children["reviews"] = [
+                    r.as_dict()
+                    for r in db(db.iceflows_stage_reviews.stage_id == sid).select()
+                ]
+            children[sid] = stage_children
+
+        pipeline_dict = _serialize_pipeline(db, pipeline, include_stages=False)
+        stages_list = [_serialize_stage(db, s) for s in stages]
+        source_payload = {
+            "pipeline": pipeline_dict,
+            "stages": stages_list,
+            "children": children,
+        }
+        result = get_or_render(
+            tenant_id=tenant_id,
+            kind="flow",
+            resource_id=pipeline_id,
+            source_payload=source_payload,
+            fmt=fmt_lower,
+            render_svg_fn=lambda: render_flow_svg(
+                pipeline_dict,
+                stages_list,
+                children=children,
+                transparent=opts["transparent"],
+                bg=opts["bg"],
+            ),
+            transparent=opts["transparent"],
+            bg=opts["bg"],
+        )
+        return result, "ok"
+
+    result, status = await run_in_threadpool(fetch_and_render)
+
+    if status == "not_found":
+        return ApiResponse.error("Not found", 404)
+
+    payload_bytes, etag, cached = result
+    return await build_export_response(
+        payload_bytes,
+        fmt_lower,
+        etag,
+        cached,
+        opts["encoding"],
+        "flow",
+        pipeline_id,
+    )

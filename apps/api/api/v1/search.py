@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any
 
-from quart import Blueprint, current_app, g, jsonify, request
+from quart import Blueprint, Response, current_app, g, jsonify, request
 
 from apps.api.auth.decorators import login_required, require_scope
 from apps.api.auth.jwt_handler import (
@@ -24,7 +24,9 @@ from apps.api.services.ai_researcher import (
     AIResearchValidationError,
     OllamaUnavailableError,
     get_ai_researcher_config,
+    iter_sse_with_keepalive,
     run_ai_research,
+    stream_ai_research,
 )
 from apps.api.services.search import SearchService
 from apps.api.utils.api_responses import ApiResponse
@@ -815,6 +817,114 @@ async def run_ai_research_endpoint():
         )
     finally:
         _ai_research_inflight.release(limit_key)
+
+
+@bp.route("/ai-research/stream", methods=["POST"])
+@login_required
+@require_scope("ai:read")
+async def stream_ai_research_endpoint():
+    """Stream a multi-step read-only AI Researcher query over Server-Sent Events (SSE)."""
+    user = getattr(g, "current_user", None)
+    if getattr(user, "token_type", None) == "service_researcher":
+        return (
+            jsonify(
+                {
+                    "error": "FORBIDDEN",
+                    "message": "service_researcher tokens cannot invoke AI research recursively",
+                }
+            ),
+            403,
+        )
+
+    tenant_id = _resolve_request_tenant_id()
+    if tenant_id is None:
+        return (
+            jsonify(
+                {"error": "TENANT_REQUIRED", "message": "Tenant context is required"}
+            ),
+            403,
+        )
+
+    caller_sub, caller_scopes, caller_username = _resolve_ai_research_caller()
+    # Forward the caller's own validated credential (header or HTTP-only cookie).
+    caller_token = get_token_from_header()
+    if not caller_token:
+        return (
+            jsonify({"error": "UNAUTHORIZED", "message": "Authentication required"}),
+            401,
+        )
+
+    payload = await request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return (
+            jsonify(
+                {
+                    "error": "INVALID_REQUEST",
+                    "message": "Request body must be a JSON object",
+                }
+            ),
+            400,
+        )
+
+    raw_query = payload.get("query") or payload.get("q") or ""
+    query = str(raw_query).strip()
+    if not query:
+        return (
+            jsonify(
+                {
+                    "error": "INVALID_REQUEST",
+                    "message": "Research query must not be empty",
+                }
+            ),
+            400,
+        )
+
+    model = payload.get("model")
+    history = payload.get("history")
+    max_steps = payload.get("max_steps")
+
+    # Per-user limits keyed by the validated token identity (never the client IP).
+    limit_key = f"{tenant_id}:{caller_sub}"
+    refusal = await _ai_research_admit(limit_key)
+    if refusal is not None:
+        return refusal
+
+    app_obj = current_app._get_current_object()
+    event_stream = stream_ai_research(
+        app_obj,
+        tenant_id,
+        query=query,
+        caller_sub=caller_sub,
+        caller_scopes=caller_scopes,
+        caller_token=caller_token,
+        caller_username=caller_username,
+        model=str(model) if isinstance(model, str) else None,
+        history=history if isinstance(history, list) else None,
+        max_steps=int(max_steps) if isinstance(max_steps, int) else None,
+    )
+
+    async def _tracked_sse():
+        try:
+            async with app_obj.app_context():
+                async for chunk in iter_sse_with_keepalive(event_stream):
+                    yield chunk
+        finally:
+            _ai_research_inflight.release(limit_key)
+
+    resp = Response(
+        _tracked_sse(),
+        status=200,
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    # Disable Quart's default 60s RESPONSE_TIMEOUT for long-lived SSE streams;
+    # per-step Ollama timeouts and 15s keepalive pings bound the stream instead.
+    resp.timeout = None
+    return resp
 
 
 async def _ai_research_admit(limit_key: str):

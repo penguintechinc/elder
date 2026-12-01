@@ -2380,11 +2380,51 @@ class ApiClient {
     password: string;
     full_name?: string;
     tenant?: string;
-  }) {
+  }): Promise<PortalRegisterResponse> {
     const response = await this.client.post("/portal-auth/register", {
       ...data,
       tenant: data.tenant || "system",
     });
+    return response.data;
+  }
+
+  async verifyEmail(token: string): Promise<VerifyEmailResponse> {
+    const response = await this.client.post("/portal-auth/verify-email", {
+      token,
+    });
+    return response.data;
+  }
+
+  async resendVerificationEmail(data: {
+    email: string;
+    tenant?: string;
+  }): Promise<ResendVerificationResponse> {
+    const response = await this.client.post(
+      "/portal-auth/resend-verification",
+      data,
+    );
+    return response.data;
+  }
+
+  async getInviteInfo(token: string): Promise<InviteInfoResponse> {
+    const response = await this.client.get(
+      `/portal-auth/invite/${encodeURIComponent(token)}`,
+    );
+    return response.data;
+  }
+
+  async completeInvite(data: {
+    token: string;
+    password: string;
+    setup_mfa?: boolean;
+  }): Promise<CompleteInviteResponse> {
+    const response = await this.client.post("/portal-auth/invite/complete", data);
+    if (response.data?.success) {
+      markAuthenticated();
+      if (response.data.expires_in) {
+        this.scheduleTokenRefresh(response.data.expires_in);
+      }
+    }
     return response.data;
   }
 
@@ -2443,6 +2483,31 @@ class ApiClient {
     grace_period_days?: number;
   }): Promise<MfaPolicy> {
     const response = await this.client.put("/tenants/current/mfa-policy", data);
+    return response.data;
+  }
+
+  // Tenant Signup & Email Verification Policy
+  async getTenantSignupPolicy(tenantId?: number): Promise<TenantSignupPolicy> {
+    const path =
+      typeof tenantId === "number"
+        ? `/tenants/${tenantId}/signup-policy`
+        : "/tenants/current/signup-policy";
+    const response = await this.client.get(path);
+    return response.data;
+  }
+
+  async updateTenantSignupPolicy(
+    data: {
+      allowed_signup_domains: string[];
+      require_email_verification?: boolean;
+    },
+    tenantId?: number,
+  ): Promise<TenantSignupPolicy> {
+    const path =
+      typeof tenantId === "number"
+        ? `/tenants/${tenantId}/signup-policy`
+        : "/tenants/current/signup-policy";
+    const response = await this.client.put(path, data);
     return response.data;
   }
 
@@ -2543,6 +2608,17 @@ class ApiClient {
 
   async getTenantUsers(tenantId: number) {
     const response = await this.client.get(`/tenants/${tenantId}/users`);
+    return response.data;
+  }
+
+  async inviteTenantUser(
+    tenantId: number,
+    data: InviteTenantUserPayload,
+  ): Promise<InviteTenantUserResponse> {
+    const response = await this.client.post(`/tenants/${tenantId}/users`, {
+      ...data,
+      send_invite: data.send_invite ?? true,
+    });
     return response.data;
   }
 
@@ -4381,6 +4457,191 @@ class ApiClient {
     return response.data;
   }
 
+  async streamAIResearch(
+    payload: AIResearchRequest,
+    handlers?: AIResearchStreamHandlers,
+  ): Promise<AIResearchResponse> {
+    const csrfToken = readCookie(CSRF_COOKIE_NAME);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    };
+    if (csrfToken) {
+      headers[CSRF_HEADER_NAME] = csrfToken;
+    }
+
+    const response = await fetch(
+      `${API_BASE_URL}/api/v1/search/ai-research/stream`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers,
+        body: JSON.stringify(payload),
+        signal: handlers?.signal,
+      },
+    );
+
+    if (!response.ok) {
+      const rawText = await response.text().catch(() => "");
+      let errorData: Record<string, unknown> = {};
+      if (rawText) {
+        try {
+          const parsed: unknown = JSON.parse(rawText);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            errorData = parsed as Record<string, unknown>;
+          } else {
+            errorData = { message: rawText };
+          }
+        } catch {
+          errorData = { message: rawText };
+        }
+      }
+      const message =
+        (typeof errorData.message === "string" && errorData.message) ||
+        (typeof errorData.error === "string" && errorData.error) ||
+        `AI research request failed with status ${response.status}`;
+      const err = new Error(message) as Error & {
+        response?: { status: number; data: Record<string, unknown> };
+      };
+      err.response = {
+        status: response.status,
+        data: { ...errorData, message },
+      };
+      throw err;
+    }
+
+    if (!response.body) {
+      throw new Error("Streaming response body is unavailable");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResponse: AIResearchResponse | null = null;
+    let streamError: Error | null = null;
+
+    const processFrame = (rawFrame: string) => {
+      const lines = rawFrame.split(/\r?\n/);
+      let eventName = "message";
+      const dataLines: string[] = [];
+
+      for (const line of lines) {
+        if (!line || line.startsWith(":")) {
+          continue;
+        }
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(
+            line.startsWith("data: ") ? line.slice(6) : line.slice(5),
+          );
+        }
+      }
+
+      if (dataLines.length === 0 || eventName === "ping") {
+        return;
+      }
+
+      const dataStr = dataLines.join("\n");
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch {
+        if (eventName === "error") {
+          const errPayload = { message: dataStr || "AI research stream failed" };
+          handlers?.onError?.(errPayload);
+          const err = new Error(errPayload.message) as Error & {
+            response?: { data: { error?: string; message: string } };
+          };
+          err.response = { data: errPayload };
+          streamError = err;
+        }
+        return;
+      }
+
+      if (eventName === "status" && parsed && typeof parsed === "object") {
+        handlers?.onStatus?.(parsed as AIResearchStreamStatus);
+      } else if (eventName === "step" && parsed && typeof parsed === "object") {
+        handlers?.onStep?.(parsed as AIResearchStep);
+      } else if (eventName === "token" && parsed && typeof parsed === "object") {
+        const delta = (parsed as { delta?: unknown }).delta;
+        if (typeof delta === "string" && delta.length > 0) {
+          handlers?.onToken?.(delta);
+        }
+      } else if (eventName === "done" && parsed && typeof parsed === "object") {
+        finalResponse = parsed as AIResearchResponse;
+        handlers?.onDone?.(finalResponse);
+      } else if (eventName === "error") {
+        const rawErr =
+          parsed && typeof parsed === "object"
+            ? (parsed as { error?: unknown; message?: unknown })
+            : {};
+        const errCode =
+          typeof rawErr.error === "string" ? rawErr.error : undefined;
+        const errMsg =
+          (typeof rawErr.message === "string" && rawErr.message) ||
+          errCode ||
+          "AI research stream failed";
+        const errPayload: AIResearchStreamError = {
+          ...(errCode ? { error: errCode } : {}),
+          message: errMsg,
+        };
+        handlers?.onError?.(errPayload);
+        const err = new Error(errMsg) as Error & {
+          response?: { data: AIResearchStreamError };
+        };
+        err.response = { data: errPayload };
+        streamError = err;
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+        }
+
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          if (frame.trim()) {
+            processFrame(frame);
+            if (streamError) {
+              throw streamError;
+            }
+          }
+        }
+
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            const tailFrames = buffer.split(/\r?\n\r?\n/);
+            for (const frame of tailFrames) {
+              if (frame.trim()) {
+                processFrame(frame);
+                if (streamError) {
+                  throw streamError;
+                }
+              }
+            }
+          }
+          break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (streamError) {
+      throw streamError;
+    }
+    if (!finalResponse) {
+      throw new Error("AI research stream ended unexpectedly before completion");
+    }
+    return finalResponse;
+  }
+
   // Licensing
   async getLicenseStatus(): Promise<LicenseStatus> {
     const response = await this.client.get("/licensing/status");
@@ -4920,6 +5181,66 @@ export interface MfaPolicy {
   can_manage: boolean;
 }
 
+export interface PortalRegisterResponse {
+  success?: boolean;
+  verificationRequired?: boolean;
+  message?: string;
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
+export interface VerifyEmailResponse {
+  success: boolean;
+  message: string;
+}
+
+export interface ResendVerificationResponse {
+  success: boolean;
+  message: string;
+}
+
+export interface InviteInfoResponse {
+  valid: boolean;
+  email?: string;
+  full_name?: string;
+  tenant_name?: string;
+  mfa_enforced?: boolean;
+  mfa_optional?: boolean;
+  error?: string;
+}
+
+export interface CompleteInviteResponse {
+  success: boolean;
+  mfaSetupRequired?: boolean;
+  mfaSetupOptional?: boolean;
+  expires_in?: number;
+}
+
+export type TenantSignupPolicySource = "tenant" | "env_default" | "open";
+
+export interface TenantSignupPolicy {
+  allowed_signup_domains: string[];
+  require_email_verification: boolean;
+  source: TenantSignupPolicySource;
+  can_manage: boolean;
+}
+
+export interface InviteTenantUserPayload {
+  email: string;
+  full_name?: string;
+  tenant_role?: "reader" | "maintainer" | "admin";
+  send_invite?: boolean;
+}
+
+export interface InviteTenantUserResponse {
+  id: number;
+  email: string;
+  full_name?: string;
+  tenant_role?: string;
+  invite_sent: boolean;
+}
+
 export interface MfaSetupResponse {
   secret: string;
   provisioning_uri: string;
@@ -4976,6 +5297,25 @@ export interface AIResearchResponse {
   citations: AIResearchCitation[];
   tool_count: number;
   enabled_modules: string[];
+}
+
+export interface AIResearchStreamStatus {
+  message: string;
+  step?: number;
+}
+
+export interface AIResearchStreamError {
+  error?: string;
+  message: string;
+}
+
+export interface AIResearchStreamHandlers {
+  onStatus?: (data: AIResearchStreamStatus) => void;
+  onStep?: (step: AIResearchStep) => void;
+  onToken?: (delta: string) => void;
+  onDone?: (res: AIResearchResponse) => void;
+  onError?: (err: AIResearchStreamError) => void;
+  signal?: AbortSignal;
 }
 
 export type CsvImportJobStatus =

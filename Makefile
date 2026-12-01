@@ -558,14 +558,17 @@ license-check-features: ## List available licensed features
 #
 # LICENSE_ALLOW is the single source of truth for the pip-licenses policy,
 # shared across every Python tree scanned below.
-LICENSE_ALLOW := MIT;MIT License;MIT-0;MIT No Attribution;BSD License;BSD;BSD-2-Clause;BSD-3-Clause;3-Clause BSD License;Apache-2.0;Apache Software License;Apache License 2.0;Apache Software License; BSD License;Apache Software License; MIT License;Apache-2.0 AND MIT;Apache-2.0 OR BSD-2-Clause;Apache-2.0 OR BSD-3-Clause;BSD 3-Clause OR Apache-2.0;MIT AND PSF-2.0;MIT OR Apache-2.0;ISC License (ISCL);ISC;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0);MPL-2.0;GNU Lesser General Public License v2 (LGPLv2);GNU Lesser General Public License v2 or later (LGPLv2+);GNU Lesser General Public License v3 (LGPLv3);GNU Lesser General Public License v3 or later (LGPLv3+);GNU Library or Lesser General Public License (LGPL);GNU General Public License v3 (GPLv3);GNU General Public License v3 or later (GPLv3+);GNU Affero General Public License v3;GNU Affero General Public License v3 or later (AGPLv3+);The Unlicense (Unlicense);Unlicense;Public Domain;zlib/libpng License;HPND;CC0-1.0;0BSD
+LICENSE_ALLOW := MIT;MIT License;MIT-0;MIT-CMU;MIT No Attribution;BSD License;BSD;BSD-2-Clause;BSD-3-Clause;3-Clause BSD License;Apache-2.0;Apache Software License;Apache License 2.0;Apache Software License; BSD License;Apache Software License; MIT License;Apache-2.0 AND MIT;Apache-2.0 OR BSD-2-Clause;Apache-2.0 OR BSD-3-Clause;BSD 3-Clause OR Apache-2.0;MIT AND PSF-2.0;MIT OR Apache-2.0;ISC License (ISCL);ISC;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0);MPL-2.0;GNU Lesser General Public License v2 (LGPLv2);GNU Lesser General Public License v2 or later (LGPLv2+);GNU Lesser General Public License v3 (LGPLv3);GNU Lesser General Public License v3 or later (LGPLv3+);GNU Library or Lesser General Public License (LGPL);GNU General Public License v3 (GPLv3);GNU General Public License v3 or later (GPLv3+);GNU Affero General Public License v3;GNU Affero General Public License v3 or later (AGPLv3+);The Unlicense (Unlicense);Unlicense;Public Domain;zlib/libpng License;HPND;CC0-1.0;0BSD
 # Targeted exceptions: packages whose wheel ships no parseable license metadata
 # but whose bundled LICENSE is a known allowlisted license. NOT a blanket
 # UNKNOWN allowance — each entry is justified here, one package at a time.
 #   google-crc32c (apps/worker): real license is Apache-2.0 (LICENSE bundled in
 #   the wheel), but 1.8.0 exposes no License field, License-Expression, or
 #   License classifier, so pip-licenses reports UNKNOWN. Ignore it specifically.
-LICENSE_IGNORE_PKGS := google-crc32c
+#   resvg_py (root): real license is MIT (dist-info/licenses/LICENSE bundled in
+#   the 0.5.0 wheel), but METADATA exposes no License/License-Expression field
+#   or classifier, so pip-licenses reports UNKNOWN. Ignore it specifically.
+LICENSE_IGNORE_PKGS := google-crc32c resvg_py
 # App dependency trees scanned in addition to the root venv.
 LICENSE_APP_REQS := apps/worker/requirements.txt apps/mcp/requirements.txt
 license-check-deps: ## Flag AGPL/GPL-incompatible OSS dependency licenses (Python + npm)
@@ -586,7 +589,7 @@ license-check-deps: ## Flag AGPL/GPL-incompatible OSS dependency licenses (Pytho
 		$(VENV)/bin/pip-licenses --python "$$vdir/bin/python" --allow-only="$(LICENSE_ALLOW)" --ignore-packages $(LICENSE_IGNORE_PKGS); \
 	done
 	@echo "$(BLUE)[3/3] license-checker — npm dependency licenses...$(RESET)"
-	@cd web && npx --yes license-checker@25.0.1 --production --onlyAllow "MIT;MIT-0;(MIT OR Apache-2.0);ISC;BSD;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;CC0-1.0;CC-BY-3.0;CC-BY-4.0;Unlicense;WTFPL;MPL-2.0;LGPL-2.1;LGPL-2.1+;LGPL-3.0;LGPL-3.0+;GPL-3.0;GPL-3.0+;AGPL-3.0;AGPL-3.0+;Python-2.0" --excludePackages "project-template-web@4.0.0"
+	@cd web && npx --yes license-checker@25.0.1 --production --onlyAllow "MIT;MIT-0;(MIT OR Apache-2.0);ISC;BSD;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;CC0-1.0;CC-BY-3.0;CC-BY-4.0;Unlicense;WTFPL;MPL-2.0;LGPL-2.1;LGPL-2.1+;LGPL-3.0;LGPL-3.0+;GPL-3.0;GPL-3.0+;AGPL-3.0;AGPL-3.0+;Python-2.0" --excludePackages "project-template-web@$$(node -p 'require("./package.json").version')"
 	@echo "$(GREEN)No AGPL/GPL-incompatible dependency licenses found$(RESET)"
 
 # ── Housekeeping ───────────────────────────────────────────────────────────
