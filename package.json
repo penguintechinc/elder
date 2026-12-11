@@ -91,6 +91,7 @@
     "undici": "7.30.1",
     "body-parser": "1.20.9",
     "follow-redirects": "1.16.2",
+    "ws": "8.23.0",
     "@penguintechinc/react-libs": {
       "zod": "4.6.6"
     }
