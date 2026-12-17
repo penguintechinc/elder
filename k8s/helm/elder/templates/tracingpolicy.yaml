@@ -37,7 +37,7 @@ spec:
       selectors:
         - matchArgs:
             - index: 0
-              operator: "NotEquals"
+              operator: "NotEqual"
               values:
                 - "/usr/local/bin/python3"
                 - "/usr/local/bin/python"
@@ -61,7 +61,7 @@ spec:
       selectors:
         - matchArgs:
             - index: 0
-              operator: "NotEquals"
+              operator: "NotEqual"
               values:
                 - "/app/svc-scanner"
                 - "/usr/bin/masscan"
@@ -91,7 +91,7 @@ spec:
       selectors:
         - matchArgs:
             - index: 0
-              operator: "NotEquals"
+              operator: "NotEqual"
               values:
                 - "/app/svc-integrations"
           matchActions:
@@ -114,7 +114,7 @@ spec:
       selectors:
         - matchArgs:
             - index: 0
-              operator: "NotEquals"
+              operator: "NotEqual"
               values:
                 - "/usr/local/bin/node"
           matchActions:
@@ -144,7 +144,7 @@ spec:
       selectors:
         - matchArgs:
             - index: 0
-              operator: "NotEquals"
+              operator: "NotEqual"
               values:
                 - "/usr/local/bin/python3"
                 - "/usr/local/bin/python"
