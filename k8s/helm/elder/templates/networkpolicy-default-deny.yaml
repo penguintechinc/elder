@@ -186,6 +186,12 @@ spec:
     matchLabels:
       {{- include "elder.componentSelectorLabels" (list "hub-webui" .) | nindent 6 }}
   ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: {{ (index .Values "hub-webui").service.targetPort | quote }}
+              protocol: TCP
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.gatewayNamespace | default "gateway" }}
@@ -206,6 +212,12 @@ spec:
     matchLabels:
       {{- include "elder.componentSelectorLabels" (list "hub-api" .) | nindent 6 }}
   ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: {{ (index .Values "hub-api").service.targetPort | quote }}
+              protocol: TCP
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.gatewayNamespace | default "gateway" }}

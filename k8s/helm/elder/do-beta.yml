@@ -111,7 +111,7 @@ hub-api:
     pullPolicy: Always
   env:
     FLASK_ENV: production
-    SITE_URL: "https://elderrms.app"
+    SITE_URL: "https://elder.penguintech.cloud"
     LOG_LEVEL: INFO
     RELEASE_MODE: "false"
     GRPC_REQUIRE_LICENSE: "true"
@@ -274,7 +274,7 @@ ingress:
 # `shared`/`gateway`) — see templates/httproute.yaml parentRef parameterization.
 gateway:
   enabled: true
-  host: elderrms.app
+  host: elder.penguintech.cloud
   parentRef:
     name: penguintech-beta
     namespace: cilium-gateway
