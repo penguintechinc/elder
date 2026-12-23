@@ -11,6 +11,7 @@ jobs:
   create-release:
     name: Create Pre-Release
     runs-on: ubuntu-latest
+    environment: gamma
     permissions:
       contents: write
       actions: write  # dispatch docker-build.yml on the new tag

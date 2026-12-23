@@ -21,3 +21,8 @@ structlog==25.4.0
 pydantic==2.12.5
 pydantic-settings==2.14.2
 python-dotenv==1.2.2
+
+# OpenTelemetry (shared/jobbus/core.py + shared/observability.py) — matches root pin
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2
